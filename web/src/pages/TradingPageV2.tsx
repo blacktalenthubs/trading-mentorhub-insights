@@ -1797,6 +1797,13 @@ export default function TradingPageV2() {
       : null);
   const tf = TIMEFRAMES[tfIdx];
   const { data: ohlcv } = useOHLCV(selectedSymbol ?? "", tf.period, tf.interval);
+  // Long-history series for the chart's moving averages only: the daily display
+  // fetch is 1y (~252 bars), so a 200 SMA has no values for the first ~200 bars
+  // and the line starts partway into the visible window. D gets 3y of daily
+  // bars, W gets 10y of weekly bars; other timeframes reuse the display query
+  // (same cache key, no extra fetch) and pass no history to the chart.
+  const historyPeriod = tf.label === "D" ? "3y" : tf.label === "W" ? "10y" : tf.period;
+  const { data: historyOhlcv } = useOHLCV(selectedSymbol ?? "", historyPeriod, tf.interval);
   // Header price: live price first, then the watchlist close. Off-watchlist
   // symbols carry a placeholder close of 0, so fall back to the last chart bar
   // instead of showing $0.00 next to the symbol.
@@ -2650,6 +2657,7 @@ export default function TradingPageV2() {
                 bars[bars.length - 1] = last;
                 return bars;
               })()}
+              historyData={tf.label === "D" || tf.label === "W" ? historyOhlcv : undefined}
               showTradePanel={false}
               levels={showLevels ? chartLevels : []}
               userLevels={userLevels ?? []}
