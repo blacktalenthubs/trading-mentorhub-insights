@@ -1696,6 +1696,15 @@ export default function TradingPageV2() {
     });
   }
 
+  // View any stock's chart straight from search — no watchlist add required
+  // (Victor, 2026-11-28: "Why can't just search stocks without adding them
+  // to my favorite?"). Adding stays available as the secondary action below.
+  function handleOpenFromSearch() {
+    if (!isValidTicker) return;
+    selectSymbol(searchUpper);
+    setSearchFilter("");
+  }
+
   /* ── Indicator toggles ── */
   function toggleIndicator(key: string) {
     setActiveIndicators((prev) => {
@@ -2083,7 +2092,7 @@ export default function TradingPageV2() {
                 onFocus={() => setSearchFocused(true)}
                 onBlur={() => setTimeout(() => setSearchFocused(false), 150)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && canAdd) handleAddFromSearch();
+                  if (e.key === "Enter" && isValidTicker) handleOpenFromSearch();
                 }}
                 placeholder={`Search ${watchlistItems?.length ? watchlistItems.length + " " : ""}symbols…`}
                 className="w-full bg-surface-2/50 border border-border-subtle rounded py-2 md:py-1 pl-7 pr-6 text-[13px] md:text-[11px] text-text-primary placeholder:text-text-faint focus:outline-none focus:border-accent/50 transition-colors"
@@ -2098,21 +2107,33 @@ export default function TradingPageV2() {
                 </button>
               )}
             </div>
-            {/* Add symbol */}
-            {searchFilter && canAdd && searchFocused && (
-              <button
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={handleAddFromSearch}
-                disabled={addSymbol.isPending}
-                className="mt-1 w-full flex items-center gap-1.5 px-2 py-1 rounded bg-accent/10 border border-accent/20 text-[10px] text-accent hover:bg-accent/20 transition-colors disabled:opacity-50"
-              >
-                {addSymbol.isPending ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : (
-                  <Plus className="h-3 w-3" />
+            {/* Open any symbol's chart (primary); adding to the watchlist is optional */}
+            {searchFilter && isValidTicker && searchFocused && (
+              <div className="mt-1 flex flex-col gap-1">
+                <button
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleOpenFromSearch}
+                  className="w-full flex items-center gap-1.5 px-2 py-1 rounded bg-accent/15 border border-accent/30 text-[10px] font-semibold text-accent hover:bg-accent/25 transition-colors"
+                >
+                  <Eye className="h-3 w-3" />
+                  Open <span className="font-bold">{searchUpper}</span> chart
+                </button>
+                {canAdd && (
+                  <button
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={handleAddFromSearch}
+                    disabled={addSymbol.isPending}
+                    className="w-full flex items-center gap-1.5 px-2 py-1 rounded bg-accent/10 border border-accent/20 text-[10px] text-accent hover:bg-accent/20 transition-colors disabled:opacity-50"
+                  >
+                    {addSymbol.isPending ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Plus className="h-3 w-3" />
+                    )}
+                    Add <span className="font-bold">{searchUpper}</span> to watchlist
+                  </button>
                 )}
-                Add <span className="font-bold">{searchUpper}</span>
-              </button>
+              </div>
             )}
           </div>
         )}
@@ -2162,7 +2183,16 @@ export default function TradingPageV2() {
               })}
           {!masterView && !isLoading && (filteredSignals?.length ?? 0) === 0 && (
             <div className="p-3 text-center text-[10px] leading-snug text-text-faint">
-              No favorites yet.<br />Star a stock and it shows up here.
+              {searchFilter ? (
+                <>
+                  No match for &ldquo;{searchFilter}&rdquo; in this list.<br />
+                  Any stock can be opened from the search above — no need to add it.
+                </>
+              ) : (
+                <>
+                  No favorites yet.<br />Star a stock and it shows up here.
+                </>
+              )}
             </div>
           )}
         </div>
