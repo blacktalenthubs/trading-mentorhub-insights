@@ -1797,6 +1797,16 @@ export default function TradingPageV2() {
       : null);
   const tf = TIMEFRAMES[tfIdx];
   const { data: ohlcv } = useOHLCV(selectedSymbol ?? "", tf.period, tf.interval);
+  // Header price: live price first, then the watchlist close. Off-watchlist
+  // symbols carry a placeholder close of 0, so fall back to the last chart bar
+  // instead of showing $0.00 next to the symbol.
+  const headerPrice =
+    livePrices[selectedSymbol ?? ""]?.price ??
+    (selected?.close
+      ? selected.close
+      : ohlcv?.length
+        ? ohlcv[ohlcv.length - 1].close
+        : 0);
   // Weekly (locked) EMA values for the flat "*_flat" indicators — always weekly,
   // regardless of the chart timeframe.
   const { data: priorDay } = usePriorDay(selectedSymbol ?? "");
@@ -2249,7 +2259,7 @@ export default function TradingPageV2() {
                       : "text-bearish-text"
                   }`}
                 >
-                  ${fmt(livePrices[selected.symbol]?.price ?? selected.close)}
+                  ${fmt(headerPrice)}
                 </span>
                 {livePrices[selected.symbol] && (
                   <span
