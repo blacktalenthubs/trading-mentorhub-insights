@@ -13,6 +13,12 @@ interface IndicatorConfig {
 
 interface Props {
   data: OHLCBar[];
+  /** Longer same-interval series used ONLY to compute the moving averages, so
+   *  a 200 SMA has values across the whole display window (the 1y daily display
+   *  fetch leaves only ~52 bars past the 200 SMA's first point, so the line
+   *  starts partway into the chart). Drawn points are trimmed to the display
+   *  window; candles, VWAP and the volume profile never read this series. */
+  historyData?: OHLCBar[];
   levels?: ChartLevel[];
   /** User-drawn S/R lines — rendered solid + always shown (no dedup). */
   userLevels?: ChartLevel[];
@@ -57,6 +63,7 @@ function fmtBarTime(t: unknown): string {
 
 function CandlestickChartInner({
   data,
+  historyData,
   levels = [],
   userLevels = [],
   drawMode = false,
@@ -338,6 +345,35 @@ function CandlestickChartInner({
       close: bar.close,
     }));
 
+    // Moving averages compute over the long-history series when the parent
+    // supplies one (see Props.historyData); everything else reads `closes`.
+    let maCloses = closes;
+    if (historyData && historyData.length > data.length) {
+      const hbars = historyData.filter(
+        (b) =>
+          Number.isFinite(b.open) &&
+          Number.isFinite(b.high) &&
+          Number.isFinite(b.low) &&
+          Number.isFinite(b.close),
+      );
+      const hseen = new Map<string | number, number>();
+      const hdedup: Array<{ time: string | number; close: number }> = [];
+      for (const bar of hbars) {
+        const t = toTime(bar.timestamp);
+        const row = { time: t, close: bar.close };
+        if (hseen.has(t)) hdedup[hseen.get(t)!] = row;
+        else { hseen.set(t, hdedup.length); hdedup.push(row); }
+      }
+      hdedup.sort((a, b) => {
+        if (typeof a.time === "number" && typeof b.time === "number") return a.time - b.time;
+        return String(a.time).localeCompare(String(b.time));
+      });
+      if (hdedup.length > closes.length) maCloses = hdedup;
+    }
+    const firstBarTime = deduped.length > 0 ? deduped[0].time : null;
+    const cmpTime = (a: string | number, b: string | number): number =>
+      typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b));
+
     // For VWAP we need high/low/volume — session-anchored (last trading day)
     const sortedRaw = [...bars].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
     // Use the last bar's date as "today's session" (handles timezone differences)
@@ -364,22 +400,26 @@ function CandlestickChartInner({
       if (ind.key === "fvbands") {
         const period = 20, mult = 2;
         const band: { time: string | number; basis: number; up: number; lo: number }[] = [];
-        for (let i = period - 1; i < closes.length; i++) {
+        for (let i = period - 1; i < maCloses.length; i++) {
           let sum = 0;
-          for (let j = i - period + 1; j <= i; j++) sum += closes[j].close;
+          for (let j = i - period + 1; j <= i; j++) sum += maCloses[j].close;
           const mean = sum / period;
           let varSum = 0;
-          for (let j = i - period + 1; j <= i; j++) varSum += (closes[j].close - mean) ** 2;
+          for (let j = i - period + 1; j <= i; j++) varSum += (maCloses[j].close - mean) ** 2;
           const sd = Math.sqrt(varSum / period);
-          band.push({ time: closes[i].time, basis: mean, up: mean + mult * sd, lo: mean - mult * sd });
+          band.push({ time: maCloses[i].time, basis: mean, up: mean + mult * sd, lo: mean - mult * sd });
         }
-        if (band.length > 0) {
+        const drawBand =
+          maCloses !== closes && firstBarTime != null
+            ? band.filter((b) => cmpTime(b.time, firstBarTime) >= 0)
+            : band;
+        if (drawBand.length > 0) {
           const addBand = (pick: (b: (typeof band)[number]) => number, color: string, width: number) => {
             const s = chart.addSeries(LineSeries, {
               color, lineWidth: width as any, crosshairMarkerVisible: false,
               priceLineVisible: false, lastValueVisible: false,
             });
-            s.setData(band.map((b) => ({ time: b.time, value: pick(b) })) as any);
+            s.setData(drawBand.map((b) => ({ time: b.time, value: pick(b) })) as any);
             lineSeriesRefs.current.push(s);
           };
           addBand((b) => b.basis, ind.color || "#fb923c", 2);
@@ -465,15 +505,20 @@ function CandlestickChartInner({
       // (below) instead of as a per-line value chip on the price axis — those
       // chips collided with each other and the gridlines.
       const maLabel = emaMatch ? `EMA ${emaMatch[1]}` : smaMatch ? `SMA ${smaMatch[1]}` : ind.key === "sma30w" ? "SMA 30W" : ind.key === "vwap" ? "VWAP" : ind.key.toUpperCase();
-      if (ind.key === "sma30w") lineData = computeSMA30W(closes);
-      else if (smaMatch) lineData = computeSMA(closes, parseInt(smaMatch[1]));
-      else if (emaMatch) lineData = computeEMA(closes, parseInt(emaMatch[1]));
+      if (ind.key === "sma30w") lineData = computeSMA30W(maCloses);
+      else if (smaMatch) lineData = computeSMA(maCloses, parseInt(smaMatch[1]));
+      else if (emaMatch) lineData = computeEMA(maCloses, parseInt(emaMatch[1]));
       else if (ind.key === "vwap" && sessionBars.length >= 3) {
         // VWAP only shows on today's session bars (not multi-day)
         lineData = computeVWAP(barsForVWAP);
       }
 
       if (lineData.length > 0) {
+        // Keep drawn points inside the candle window — long-history MA points
+        // from before the first candle would stretch the time scale.
+        if (maCloses !== closes && firstBarTime != null) {
+          lineData = lineData.filter((d) => cmpTime(d.time, firstBarTime) >= 0);
+        }
         // Sort ascending — Lightweight Charts requires asc order
         lineData.sort((a, b) => {
           if (typeof a.time === "number" && typeof b.time === "number") return a.time - b.time;
