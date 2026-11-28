@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import sys
 from functools import partial
 from pathlib import Path
@@ -33,6 +34,13 @@ router = APIRouter()
 
 _OHLCV_TTL = 900  # 15 min for daily bars
 _OHLCV_NEG_TTL = 120  # cache empties 2 min so a data-less symbol doesn't re-hammer
+
+# Chart fetches run on a dedicated pool so a chart open never queues behind the
+# default executor's unrelated heavy jobs (batch quotes, options flow, …) that
+# the same single-process API serves.
+_CHART_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
+    max_workers=16, thread_name_prefix="charts"
+)
 
 
 # --- Chart Levels ---
@@ -163,6 +171,33 @@ def _fetch_and_serialize_ohlcv(symbol: str, period: str, interval: str = "1d") -
     ]
 
 
+def _daily_bars_1y_frame(symbol: str):
+    """1y of daily bars as a DataFrame, shared with the /ohlcv endpoint cache.
+
+    The fourh-levels computation needs the same daily series the chart's Daily
+    timeframe serves (cache key ohlcv:{SYM}:1y:1d). Fetching it again through
+    fetch_ohlc doubled the upstream call on every cold symbol, so read that
+    cache first and populate it on a miss — whichever endpoint is hit first
+    warms the other. Bars are the serialized (2dp-rounded) form; the levels
+    derived from them are rounded to 2dp anyway, and using the chart's own
+    bars keeps PDH/PDL consistent with what the chart displays.
+    """
+    key = f"ohlcv:{symbol}:1y:1d"
+    bars = cache_get(key)
+    if bars is None:
+        bars = _fetch_and_serialize_ohlcv(symbol, "1y", "1d")
+        cache_set(key, bars, _OHLCV_TTL if bars else _OHLCV_NEG_TTL)
+    if not bars:
+        return pd.DataFrame()
+    df = pd.DataFrame(bars)
+    df["timestamp"] = pd.to_datetime(df["timestamp"])
+    df = df.set_index("timestamp").sort_index()
+    return df.rename(columns={
+        "open": "Open", "high": "High", "low": "Low",
+        "close": "Close", "volume": "Volume",
+    })
+
+
 @router.get("/ohlcv/{symbol}", response_model=List[OHLCBar])
 @limiter.limit("120/minute")
 async def ohlcv(
@@ -186,7 +221,7 @@ async def ohlcv(
 
     loop = asyncio.get_event_loop()
     bars = await loop.run_in_executor(
-        None, partial(_fetch_and_serialize_ohlcv, symbol.upper(), period, interval)
+        _CHART_EXECUTOR, partial(_fetch_and_serialize_ohlcv, symbol.upper(), period, interval)
     )
     # Cache success for 15 min; cache EMPTY briefly too (negative cache) so a symbol
     # the data source can't serve doesn't re-fetch + re-block on every single click.
@@ -214,7 +249,7 @@ def _fourh_level_list(symbol: str, days: int = 3) -> List[dict]:
     except Exception:
         pairs = []
     try:
-        dfd = fetch_ohlc(symbol, "1y", interval="1d")
+        dfd = _daily_bars_1y_frame(symbol)
         if dfd is not None and len(dfd) >= 2:
             if price is None:
                 price = float(dfd["Close"].iloc[-1])
@@ -263,8 +298,11 @@ async def fourh_levels(request: Request, symbol: str, days: int = 3, user: User 
     if cached is not None:
         return cached
     loop = asyncio.get_event_loop()
-    lvls = await loop.run_in_executor(None, partial(_fourh_level_list, symbol.upper(), days))
-    cache_set(key, lvls, 300)
+    lvls = await loop.run_in_executor(_CHART_EXECUTOR, partial(_fourh_level_list, symbol.upper(), days))
+    # Levels are structural (prior 4H H/L, PDH/PDL, PWH/PWL, PMH/PML) — they move
+    # on daily/4H boundaries, not minutes. 15 min matches the /ohlcv cache TTL and
+    # cuts the upstream 1h re-fetch per open chart 3x vs the old 300s.
+    cache_set(key, lvls, 900)
     return lvls
 
 
