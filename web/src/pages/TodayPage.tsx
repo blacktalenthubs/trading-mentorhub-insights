@@ -10,8 +10,8 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ShieldCheck, ChevronDown, Star } from "lucide-react";
-import { useSpyLiveRegime, useBtcLiveRegime, useMarketReports, useReportDates, useToggleWatchlistFocus, useWatchlist, useJobs } from "../api/hooks";
-import type { SpyRegimeSnapshot } from "../api/hooks";
+import { useSpyLiveRegime, useBtcLiveRegime, useMarketReports, useReportDates, useToggleWatchlistFocus, useWatchlist, useJobs, useFundamentalScans } from "../api/hooks";
+import type { SpyRegimeSnapshot, FundamentalEdition } from "../api/hooks";
 import RunJobButton from "../components/RunJobButton";
 import JobsPanel from "../components/JobsPanel";
 import MarketClock from "../components/MarketClock";
@@ -47,101 +47,6 @@ type DayPick = {
   stop: number; target?: number | null; rsi?: number; position: string; reasons: string[]; score?: number;
 };
 
-/* Today's Focus — two sections: SWING (monthly MoBO + RC-H breakouts) and DAY-TRADE
-   (liquid mega-caps defending a key level / oversold / near a breakout). Symbol is
-   clickable → Trading chart. Falls back to plain text for old (non-JSON) reports;
-   reads the legacy `picks` as swing for reports persisted before the two-section split. */
-type SwingRow = { symbol: string; entry: number; stop: number; target: number; close: number; level: string; why: string };
-type SwingReport = { buckets?: Record<string, SwingRow[]>; bucket_order?: string[]; bucket_title?: Record<string, string>; universe?: number; total?: number };
-/* The MERGED swing finder — trend + swing are ONE thing (user 2026-08-08). Renders the
-   finalized swing book bucketed by the pattern each name hit (opened above a prior
-   week/month high · 30W bounce · 200 SMA hold · base breakout · 8/21 cross · RSI-30) and
-   folds the trend "ready at a rising 20 EMA" bucket in at the top. One section, one mental
-   model: which stocks are sitting in a swing zone today. */
-// Per-bucket visual identity — a color-coded dot + pill so each swing TYPE reads at a
-// glance, and a short label for the jump bar. Ordered by the report's bucket_order.
-const BUCKET_STYLE: Record<string, { dot: string; pill: string }> = {
-  opened_above: { dot: "bg-emerald-400", pill: "bg-emerald-400/10 text-emerald-300" },
-  "30w": { dot: "bg-amber-400", pill: "bg-amber-400/10 text-amber-300" },
-  sma200: { dot: "bg-teal-400", pill: "bg-teal-400/10 text-teal-300" },
-  ema_cross: { dot: "bg-green-400", pill: "bg-green-400/10 text-green-300" },
-  rsi30: { dot: "bg-purple-400", pill: "bg-purple-400/10 text-purple-300" },
-  ma_hold: { dot: "bg-slate-400", pill: "bg-slate-400/10 text-slate-300" },
-};
-const BUCKET_FALLBACK = { dot: "bg-slate-400", pill: "bg-slate-400/10 text-slate-300" };
-const BUCKET_SHORT: Record<string, string> = {
-  opened_above: "PWH/PMH reclaim", "30w": "30W bounce", sma200: "200 SMA",
-  ema_cross: "8/21 cross", rsi30: "RSI-30", ma_hold: "MA hold",
-};
-const bStyle = (b: string) => BUCKET_STYLE[b] ?? BUCKET_FALLBACK;
-
-function SwingSetups({ body, onChart, exclude = [] }: { body: string; onChart: (s: string) => void; exclude?: string[] }) {
-  let parsed: SwingReport | null = null;
-  try { parsed = JSON.parse(body); } catch { parsed = null; }
-  const buckets = parsed?.buckets ?? {};
-  // Momentum view drops the oversold/support buckets (rsi30, sma200, ma_hold) — those live
-  // in the "At Support / Oversold" board now, so a name never shows in two sections.
-  const order = (parsed?.bucket_order ?? Object.keys(buckets))
-    .filter((b) => !exclude.includes(b))
-    .filter((b) => (buckets[b] ?? []).length > 0);
-  const titles = parsed?.bucket_title ?? {};
-  const total = order.reduce((n, b) => n + (buckets[b] ?? []).length, 0);
-  if (order.length === 0) {
-    return <div className="rounded-xl border border-border-subtle bg-surface-1 p-5 text-center text-[12px] text-text-faint">No name is in a swing zone today — the scan runs after the close (~4:25 PM ET).</div>;
-  }
-  const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-  const card = (x: SwingRow, b: string) => {
-    const cell = (label: string, val: number | string, tone: string) => (
-      <div><div className="text-[8.5px] font-medium uppercase tracking-wide text-text-faint">{label}</div><div className={`font-mono text-[12px] ${tone}`}>{val}</div></div>
-    );
-    return (
-      <button key={x.symbol + x.level} onClick={() => onChart(x.symbol)} className="group text-left rounded-xl border border-border-subtle bg-surface-1 p-3 transition-colors hover:border-accent hover:bg-surface-2/40">
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-mono text-[13px] font-bold text-text-primary">{x.symbol}</span>
-          <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${bStyle(b).pill}`}>{x.level}</span>
-        </div>
-        <div className="mt-2 grid grid-cols-4 gap-1.5">
-          {cell("buy", x.entry, "text-bullish-text")}
-          {cell("stop", x.stop, "text-bearish-text")}
-          {cell("tgt", x.target, "text-text-secondary")}
-          {cell("now", x.close, "text-text-muted")}
-        </div>
-        <p className="mt-2 text-[10.5px] leading-snug text-text-muted">{x.why}</p>
-      </button>
-    );
-  };
-  return (
-    <div className="space-y-4">
-      {/* Jump bar — scan the whole board at a glance, tap a type to scroll to its group. */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="mr-1 text-[11px] font-bold text-text-secondary">{total} swing setup{total === 1 ? "" : "s"}</span>
-        {order.map((b) => (
-          <button key={b} onClick={() => jump(`swing-${b}`)} className="inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-surface-1 px-2.5 py-1 text-[10.5px] transition-colors hover:border-accent">
-            <span className={`h-1.5 w-1.5 rounded-full ${bStyle(b).dot}`} />
-            <span className="text-text-secondary">{BUCKET_SHORT[b] ?? b}</span>
-            <span className="font-mono text-text-faint">{(buckets[b] ?? []).length}</span>
-          </button>
-        ))}
-      </div>
-      <p className="text-[11px] leading-snug text-text-faint">The swing finder — which names are sitting in a swing zone today, scanned on the master universe{parsed?.universe ? ` (${parsed.universe} names)` : ""}. Educational, not financial advice.</p>
-      {order.map((b) => {
-        const [headline, sub] = (titles[b] ?? b).split(" · ");
-        return (
-          <section key={b} id={`swing-${b}`} className="scroll-mt-4 space-y-2">
-            <div className="flex items-center gap-2 border-b border-border-subtle/60 pb-1.5">
-              <span className={`h-2 w-2 shrink-0 rounded-full ${bStyle(b).dot}`} />
-              <h3 className="text-[11px] font-bold uppercase tracking-wide text-text-secondary">{headline}</h3>
-              {sub && <span className="hidden truncate text-[10px] text-text-faint sm:inline">· {sub}</span>}
-              <span className={`ml-auto shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${bStyle(b).pill}`}>{(buckets[b] ?? []).length}</span>
-            </div>
-            <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">{(buckets[b] ?? []).slice(0, 6).map((x) => card(x, b))}</div>
-          </section>
-        );
-      })}
-    </div>
-  );
-}
-
 type GapRow = { sym: string; dir?: string; gap_pct: number; open?: number; prev_close?: number; bias?: string;
   or?: { or_high: number; or_low: number; last: number; state: string } | null;
   gap_dir?: string; days_ago?: number; direction?: string; trigger?: number; stop?: number;
@@ -150,15 +55,10 @@ function GapSetups({ body, onChart }: { body: string; onChart: (s: string) => vo
   const toggleFocus = useToggleWatchlistFocus();
   const { data: wl } = useWatchlist();
   const focused = new Set((wl ?? []).filter((w) => w.focus).map((w) => w.symbol));
-  const [openB, setOpenB] = useState<Set<string>>(() => new Set(["gap-up", "gap-dn", "t321-long", "t321-short"]));
-  const toggle = (k: string) => setOpenB((prev) => { const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   let parsed: { gaps?: GapRow[]; setups?: GapRow[]; scanned?: number } | null = null;
   try { parsed = JSON.parse(body); } catch { parsed = null; }
   const gaps = parsed?.gaps ?? [];
   const setups = parsed?.setups ?? [];
-  if (gaps.length === 0 && setups.length === 0) {
-    return <div className="rounded-xl border border-border-subtle bg-surface-1 p-5 text-center text-[12px] text-text-faint">No big gaps or 3-2-1 setups right now — the gap scan runs premarket (analytics/gap_scanner.py).</div>;
-  }
   const star = (s: string) => { const isFav = focused.has(s); return (
     <button title={isFav ? `${s} in Focus — click to remove` : `Add ${s} to Focus`} aria-label={isFav ? `Remove ${s} from Focus` : `Add ${s} to Focus`} onClick={() => toggleFocus.mutate(s)} className={`rounded p-1 transition-colors hover:bg-surface-2 ${isFav ? "text-amber-400" : "text-text-faint hover:text-amber-400"}`}><Star className={`h-3.5 w-3.5 ${isFav ? "fill-amber-400" : ""}`} /></button>
   ); };
@@ -205,30 +105,30 @@ function GapSetups({ body, onChart }: { body: string; onChart: (s: string) => vo
       </div>
     );
   };
-  const buckets = [
-    { key: "gap-up", title: "Gaps up · OR-high long", bull: true, items: gaps.filter((g) => (g.dir ?? "").toUpperCase() === "UP"), render: gapCard },
-    { key: "gap-dn", title: "Gaps down · OR-low short", bull: false, items: gaps.filter((g) => (g.dir ?? "").toUpperCase() === "DOWN"), render: gapCard },
-    { key: "t321-long", title: "3-2-1 long · gap-up continuation", bull: true, items: setups.filter((s) => (s.direction ?? "").toUpperCase() === "LONG"), render: setupCard },
-    { key: "t321-short", title: "3-2-1 short · gap-down continuation", bull: false, items: setups.filter((s) => (s.direction ?? "").toUpperCase() === "SHORT"), render: setupCard },
-  ].filter((b) => b.items.length > 0);
+  // TOP 5 GAP-UPS ONLY (Victor, 2026-11-29: the section was a dump of every gap).
+  // Ranking uses the scanner's own emitted order — gap rows carry no score:
+  // 3-2-1 LONG setups first (gap_scanner emits them closest-to-trigger first,
+  // |to_trigger_pct| asc — they carry a defined trigger + stop), then today's raw
+  // gap-UPs (emitted largest |gap_pct| first). Gap-downs and 3-2-1 shorts leave
+  // this section entirely; they still go out in the Telegram gap scan.
+  const longSetups = setups.filter((s) => (s.direction ?? "").toUpperCase() === "LONG");
+  const upGaps = gaps.filter((g) => (g.dir ?? "").toUpperCase() === "UP");
+  const top: { kind: "setup" | "gap"; row: GapRow }[] = [
+    ...longSetups.map((row) => ({ kind: "setup" as const, row })),
+    ...upGaps.map((row) => ({ kind: "gap" as const, row })),
+  ].slice(0, 5);
+  if (top.length === 0) {
+    return <div className="rounded-xl border border-border-subtle bg-surface-1 p-5 text-center text-[12px] text-text-faint">No gap-up setups right now — the gap scan runs premarket (analytics/gap_scanner.py).</div>;
+  }
   return (
     <div className="space-y-3">
-      <div className="text-[10.5px] text-text-faint">{gaps.length} big gap{gaps.length === 1 ? "" : "s"} · {setups.length} 3-2-1 setup{setups.length === 1 ? "" : "s"}{parsed?.scanned ? ` · scanned ${parsed.scanned}` : ""}</div>
-      {buckets.map((b) => {
-        const isOpen = openB.has(b.key);
-        return (
-          <div key={b.key} className="overflow-hidden rounded-xl border border-border-subtle">
-            <button onClick={() => toggle(b.key)} className="flex w-full items-center gap-2 bg-surface-2/40 px-3 py-2 text-left transition-colors hover:bg-surface-2/70">
-              <span className={`h-2 w-2 shrink-0 rounded-full ${b.bull ? "bg-bullish-text" : "bg-bearish-text"}`} />
-              <span className="text-[11px] font-bold uppercase tracking-wide text-text-secondary">{b.title}</span>
-              <span className="ml-auto shrink-0 rounded-full bg-surface-1 px-2 py-0.5 text-[10px] font-bold text-text-secondary">{b.items.length}</span>
-              <ChevronDown className={`h-4 w-4 shrink-0 text-text-faint transition-transform ${isOpen ? "rotate-180" : ""}`} />
-            </button>
-            {isOpen && <div className="grid grid-cols-1 gap-2 p-2 lg:grid-cols-2">{b.items.slice(0, 6).map(b.render)}</div>}
-          </div>
-        );
-      })}
-      <p className="text-[11px] leading-snug text-text-faint">Big (≥4%) gaps: after the 10-min opening range, long a break of the OR high / short the OR low. 3-2-1 follows the gap: gap UP → long the break of the post-gap high; gap DOWN → short the break of the post-gap low (stop at the gap-day high). Tap a header to expand/collapse, a symbol to open its chart, ★ to add to Focus. Educational, not financial advice.</p>
+      <div className="text-[10.5px] text-text-faint">Top {top.length} gap-up setup{top.length === 1 ? "" : "s"} · {longSetups.length} 3-2-1 long · {upGaps.length} gap-up{upGaps.length === 1 ? "" : "s"} today{parsed?.scanned ? ` · scanned ${parsed.scanned}` : ""}</div>
+      <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+        {top.map((t) => (
+          <Fragment key={`${t.kind}-${t.row.sym}`}>{t.kind === "setup" ? setupCard(t.row) : gapCard(t.row)}</Fragment>
+        ))}
+      </div>
+      <p className="text-[11px] leading-snug text-text-faint">Only the gap-up side makes this board: 3-2-1 long setups first — ranked by distance to the trigger, closest first (long the break of the post-gap high, stop at the gap-day high) — then today's biggest raw gap-ups by size (long a break of the 10-min opening-range high). Gap-downs and shorts stay in the Telegram gap scan. Tap a symbol for its chart, ★ to add to Focus. Educational, not financial advice.</p>
     </div>
   );
 }
@@ -474,6 +374,96 @@ function Breakouts({ body, onChart }: { body: string; onChart: (s: string) => vo
     </div>
   );
 }
+/* ── Fundamental Scans — weekly Top 5 per classic screen from "Getting Started in
+   Investing Vol. 2": Graham value / Buffett quality / O'Neil growth. Editions are
+   published by the research process to market_reports(kind='fundamental_scans')
+   (POST /intel/fundamental-scans/publish) — one edition per week, keyed to its
+   Friday. The screen definitions live HERE so every week's section shows its four
+   filters and an honest empty state even before that screen's Top 5 has been run;
+   the picks themselves are pure data. ── */
+const FUND_SCANS: { key: string; title: string; sub: string; filters: string[] }[] = [
+  { key: "value", title: "Value — Graham", sub: "Cheap vs earnings and book value, low debt, more current assets than liabilities",
+    filters: ["P/B < 2", "P/E < 15", "Debt/Equity < 0.5", "Current Ratio > 1.5"] },
+  { key: "quality", title: "Quality — Buffett", sub: "Strong returns on equity, healthy margins, five-year earnings growth, low debt",
+    filters: ["ROE > 15%", "Net Margin > 10%", "EPS growth 5y > 10%", "Debt/Equity < 0.5"] },
+  { key: "growth", title: "Growth — O'Neil", sub: "Earnings and sales accelerating now, with strong returns on equity",
+    filters: ["EPS growth (yr) > 25%", "EPS growth (q/q) > 25%", "Sales growth (q/q) > 25%", "ROE > 15%"] },
+];
+function FundamentalScans({ editions, onChart }: { editions: FundamentalEdition[]; onChart: (s: string) => void }) {
+  const [week, setWeek] = useState("");
+  const edition = editions.find((e) => e.week_of === week) ?? editions[0];
+  if (!edition)
+    return <div className="rounded-xl border border-border-subtle bg-surface-1 p-5 text-center text-[12px] text-text-faint">No fundamental scan editions yet.</div>;
+  const fmtWeek = (d: string) =>
+    new Date(d + "T00:00:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[10.5px] leading-snug text-text-faint">Weekly Top 5 per screen — the fundamental findings and the chart level, side by side, so a pick can be reviewed without leaving the page. A screen is a shortlist, not a buy list.</span>
+        {editions.length > 1 ? (
+          <select
+            value={edition.week_of}
+            onChange={(e) => setWeek(e.target.value)}
+            title="Review a past week's edition"
+            className="ml-auto shrink-0 rounded-lg border border-border-subtle bg-surface-2 px-2 py-1.5 text-[11px] text-text-secondary"
+          >
+            {editions.map((e) => (
+              <option key={e.week_of} value={e.week_of}>Week of {fmtWeek(e.week_of)}</option>
+            ))}
+          </select>
+        ) : (
+          <span className="ml-auto shrink-0 text-[10.5px] text-text-faint">Week of {fmtWeek(edition.week_of)}</span>
+        )}
+      </div>
+      {FUND_SCANS.map((scan) => {
+        const picks = edition.scans?.[scan.key]?.picks ?? [];
+        return (
+          <section key={scan.key} className="space-y-2">
+            <div className="border-b border-border-subtle/60 pb-1.5">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                <h3 className="text-[11px] font-bold uppercase tracking-wide text-text-secondary">{scan.title}</h3>
+                <span className="text-[10px] text-text-faint">{scan.sub}</span>
+                {picks.length > 0 && <span className="ml-auto shrink-0 rounded-full bg-accent/15 px-2 py-0.5 text-[10px] font-bold text-accent">Top {picks.length}</span>}
+              </div>
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                {scan.filters.map((f) => (
+                  <span key={f} className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[9.5px] text-text-muted">{f}</span>
+                ))}
+              </div>
+            </div>
+            {picks.length === 0 ? (
+              <div className="rounded-xl border border-border-subtle bg-surface-1 p-4 text-center text-[12px] text-text-faint">This week's top 5 not run yet.</div>
+            ) : (
+              <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+                {picks.map((p, i) => (
+                  <div key={p.symbol} className="rounded-xl border border-border-subtle bg-surface-1 p-3 transition-colors hover:border-accent">
+                    <div className="flex items-center justify-between gap-2">
+                      <button onClick={() => onChart(p.symbol)} className="font-mono text-[13px] font-bold text-text-primary hover:text-accent">#{i + 1} {p.symbol}</button>
+                      <span className="font-mono text-[12px] font-semibold text-text-secondary">${p.price.toFixed(2)}</span>
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 text-[10.5px] text-text-faint">
+                      <span className="text-text-muted">{p.name}</span>
+                      {p.cap && <span>· {p.cap} cap</span>}
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      {p.ratios.map((r) => (
+                        <span key={r.label} className="rounded bg-surface-2 px-1.5 py-0.5 text-[9.5px] text-text-muted">{r.label} <b className="font-mono text-text-secondary">{r.value}</b></span>
+                      ))}
+                    </div>
+                    <p className="mt-2 text-[10.5px] leading-snug text-text-muted">{p.note}</p>
+                    <p className="mt-1.5 border-t border-border-subtle/60 pt-1.5 text-[10.5px] leading-snug text-text-secondary">📍 {p.chart}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        );
+      })}
+      <p className="text-[11px] leading-snug text-text-faint">Screens rebuilt from SEC filings + market data (Finviz definitions). Prices are the edition Friday's close. Educational, not financial advice.</p>
+    </div>
+  );
+}
+
 function PremarketStrip({ body, onChart }: { body?: string | null; onChart: (s: string) => void }) {
   let sigs: PmSignal[] = [];
   try { sigs = (body ? (JSON.parse(body).signals as PmSignal[]) : []) ?? []; } catch { sigs = []; }
@@ -629,13 +619,16 @@ function ReportsView({ onChart }: { onChart: (s: string) => void }) {
   const fmtDate = (d: string) =>
     new Date(d + "T00:00:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
   const mf = data?.morning_focus ?? null;
-  const sw = data?.swing_setups ?? null;
   const gap = data?.gap_setups ?? null;
   const sup = data?.support ?? null;
   const wvp = data?.weekly_vp ?? null;
   const bo = data?.breakout_setups ?? null;
-  const wma20 = data?.weekly_ma20_setups ?? null;
   const ps = data?.premarket_signals ?? null;
+  // Fundamental Scans live on their own weekly cadence (not the session picker) —
+  // editions come from their own endpoint; the section renders the latest week and
+  // keeps past weeks reviewable inside the component.
+  const { data: fundData } = useFundamentalScans();
+  const fundEditions = fundData?.editions ?? [];
   // Timeline rail: which section is active (scroll target). No tab state — every
   // report renders in one scroll, in the order it drops through the day.
   const [activeSec, setActiveSec] = useState<string>(() => sessionStorage.getItem("today.active") ?? "sec-focus");
@@ -643,7 +636,7 @@ function ReportsView({ onChart }: { onChart: (s: string) => void }) {
   // actionable core) starts open. Jumping from the rail also expands the target.
   const [openSecs, setOpenSecs] = useState<Set<string>>(() => {
     try { const raw = sessionStorage.getItem("today.open"); if (raw) return new Set<string>(JSON.parse(raw)); } catch { /* ignore */ }
-    return new Set(["sec-focus", "sec-support"]);
+    return new Set(["sec-focus", "sec-support", "sec-fundamentals"]);
   });
   // Persist view state so returning from the chart page lands you exactly where you were.
   useEffect(() => { sessionStorage.setItem("today.date", selectedDate); }, [selectedDate]);
@@ -694,14 +687,7 @@ function ReportsView({ onChart }: { onChart: (s: string) => void }) {
     { id: "sec-weekly-vp", group: "Buy the dip", time: "PREMKT", title: "Weekly Value", present: !!wvp, job: "weekly_vp",
       wait: "The weekly-value scan runs premarket (analytics/weekly_vp_scan.py).",
       render: () => <WeeklyValue body={wvp?.body ?? ""} onChart={onChart} /> },
-    { id: "sec-weekly-ma20", group: "Buy the dip", time: "PREMKT", title: "Weekly 20-SMA", present: !!wma20, job: "weekly_ma20_setups",
-      wait: "The weekly rising-20-SMA scan runs premarket + close (analytics/weekly_ma20_scan.py).",
-      render: () => <WeeklyMa20 body={wma20?.body ?? ""} onChart={onChart} /> },
-    // ── MOMENTUM — the swing finder's breakout/structure buckets only (the oversold ones
-    //    moved to the support board) + premarket gaps. ──
-    { id: "sec-swing", group: "Momentum", time: "10:30·15:00", title: "Momentum / Swing", present: !!sw,
-      wait: "The swing finder runs midday + before the close.",
-      render: () => <SwingSetups body={sw?.body ?? ""} onChart={onChart} exclude={["rsi30", "sma200", "ma_hold"]} /> },
+    // ── MOMENTUM — premarket gap-ups (top 5 only) + the nightly breakout patterns. ──
     { id: "sec-gap", group: "Momentum", time: "PREMKT", title: "Gap setups", present: !!gap,
       wait: "The gap scan runs premarket (analytics/gap_scanner.py).",
       render: () => <GapSetups body={gap?.body ?? ""} onChart={onChart} /> },
@@ -711,6 +697,13 @@ function ReportsView({ onChart }: { onChart: (s: string) => void }) {
     { id: "sec-breakouts", group: "Momentum", time: "EOD", title: "Breakouts", present: !!bo, job: "breakout_setups",
       wait: "The breakout scanner runs nightly after the close (patterns/run.py --universe --publish).",
       render: () => <Breakouts body={bo?.body ?? ""} onChart={onChart} /> },
+    // ── FUNDAMENTAL SCANS — weekly Top 5 per classic screen (Graham value / Buffett
+    //    quality / O'Neil growth), published by the research process as weekly editions
+    //    (market_reports kind='fundamental_scans'). A review board, not an intraday
+    //    feed: the current week leads, past weeks stay selectable inside the section. ──
+    { id: "sec-fundamentals", group: "Weekly review", time: "WEEKLY", title: "Fundamental Scans", present: fundEditions.length > 0,
+      wait: "The first weekly fundamental scan has not been published yet.",
+      render: () => <FundamentalScans editions={fundEditions} onChart={onChart} /> },
   ];
   const jump = (id: string) => {
     setActiveSec(id);
@@ -822,40 +815,6 @@ function ReportsView({ onChart }: { onChart: (s: string) => void }) {
           );
         })}
       </div>
-    </div>
-  );
-}
-
-interface WeeklyMa20Row {
-  sym: string; close: number; sma20w: number; dist_pct: number; status: string;
-  slope_pct: number; rsi_w: number; entry: number; stop: number; risk_pct: number;
-}
-function WeeklyMa20({ body, onChart }: { body?: string | null; onChart: (s: string) => void }) {
-  let rows: WeeklyMa20Row[] = [];
-  try { rows = (body ? (JSON.parse(body).rows as WeeklyMa20Row[]) : []) ?? []; } catch { rows = []; }
-  if (rows.length === 0) return <div className="px-2 py-3 text-[12px] text-text-faint">No names on a rising 20-week SMA today.</div>;
-  return (
-    <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
-      {rows.map((r) => (
-        <button
-          key={r.sym}
-          onClick={() => onChart(r.sym)}
-          title={`entry ${r.entry} · stop ${r.stop} (risk ${r.risk_pct}%) · a weekly close below the 20w SMA invalidates`}
-          className="flex items-center justify-between gap-2 rounded-lg border border-bullish-text/30 bg-bullish-text/5 px-3 py-2 text-left transition-colors hover:border-bullish-text"
-        >
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <b className="text-text-primary">{r.sym}</b>
-              <span className={`rounded px-1 py-0.5 text-[9px] font-semibold ${r.status === "reclaim" ? "bg-accent/15 text-accent" : "bg-bullish-text/15 text-bullish-text"}`}>{r.status}</span>
-            </div>
-            <div className="mt-0.5 text-[10.5px] text-text-faint">20w SMA {r.sma20w} · rising +{r.slope_pct}% · RSIw {r.rsi_w}</div>
-          </div>
-          <div className="shrink-0 text-right">
-            <div className="text-[12px] font-semibold text-text-primary">{r.close}</div>
-            <div className="text-[10px] text-text-faint">{r.dist_pct >= 0 ? "+" : ""}{r.dist_pct}% · stop {r.stop}</div>
-          </div>
-        </button>
-      ))}
     </div>
   );
 }

@@ -150,6 +150,28 @@ export function useMarketReports(date?: string) {
   });
 }
 
+// --- Fundamental Scans — weekly Top 5 per classic screen (Graham value / Buffett
+//     quality / O'Neil growth). Editions are published by the research process to
+//     market_reports(kind='fundamental_scans') via POST /intel/fundamental-scans/publish;
+//     the Today tab renders the current week's edition and keeps past weeks reviewable. ---
+export interface FundamentalPick {
+  symbol: string; name: string; price: number; cap?: string;
+  ratios: { label: string; value: string }[];
+  note: string; chart: string;
+}
+export interface FundamentalEdition {
+  week_of: string;
+  scans: Record<string, { picks?: FundamentalPick[] }>;
+  created_at?: string | null;
+}
+export function useFundamentalScans() {
+  return useQuery({
+    queryKey: ["fundamental-scans"],
+    queryFn: () => api.get<{ editions: FundamentalEdition[] }>("/intel/fundamental-scans"),
+    staleTime: 5 * 60_000,
+  });
+}
+
 // --- Premium Desk (S3) — ranked leveraged-ETF premium-selling candidates ---
 export interface PremiumDeskRow {
   sym: string; theme: string; price: number; score: number;
