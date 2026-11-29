@@ -15,12 +15,21 @@ import {
   createChart,
   CandlestickSeries,
   LineSeries,
-  ColorType,
   LineStyle,
   createSeriesMarkers,
 } from "lightweight-charts";
 import type { IChartApi, ISeriesApi, IPriceLine } from "lightweight-charts";
 import { X, Share2, ArrowLeft } from "lucide-react";
+import { chartThemeOptions, watchChartTheme, type ChartDarkPalette } from "../lib/chartTheme";
+
+// Dark-mode palette; light colors derive in lib/chartTheme. The background
+// used to be hardcoded dark, so this chart stayed dark in light mode too.
+const STATIC_DARK: ChartDarkPalette = {
+  background: "#0a0f1c",
+  textColor: "#94a3b8",
+  gridColor: "rgba(148, 163, 184, 0.07)",
+  borderColor: "rgba(148, 163, 184, 0.15)",
+};
 
 interface ReplayData {
   alert: {
@@ -158,21 +167,18 @@ export default function StaticTradeChart({ alertId }: Props) {
   useEffect(() => {
     if (!containerRef.current || !data || data.bars.length === 0) return;
 
+    const themeOpts = chartThemeOptions(STATIC_DARK);
     const chart = createChart(containerRef.current, {
       layout: {
-        background: { type: ColorType.Solid, color: "#0a0f1c" },
-        textColor: "#94a3b8",
+        ...themeOpts.layout,
         fontSize: 12,
         fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
       },
-      grid: {
-        vertLines: { color: "rgba(148, 163, 184, 0.06)" },
-        horzLines: { color: "rgba(148, 163, 184, 0.08)" },
-      },
+      grid: themeOpts.grid,
       timeScale: {
+        ...themeOpts.timeScale,
         timeVisible: true,
         secondsVisible: false,
-        borderColor: "rgba(148, 163, 184, 0.15)",
         // Bar spacing controls candle width. Default ~6 squishes too tight
         // when there are 100+ bars; ~12 gives readable bodies with wicks
         // visible while still showing meaningful context around the alert.
@@ -181,7 +187,7 @@ export default function StaticTradeChart({ alertId }: Props) {
         rightOffset: 8,
       },
       rightPriceScale: {
-        borderColor: "rgba(148, 163, 184, 0.15)",
+        ...themeOpts.rightPriceScale,
         scaleMargins: { top: 0.1, bottom: 0.1 },
       },
       crosshair: {
@@ -190,6 +196,7 @@ export default function StaticTradeChart({ alertId }: Props) {
       autoSize: true,
     });
     chartRef.current = chart;
+    const unwatchTheme = watchChartTheme(chart, STATIC_DARK);
 
     const series = chart.addSeries(CandlestickSeries, {
       upColor: "#10b981",
@@ -322,6 +329,7 @@ export default function StaticTradeChart({ alertId }: Props) {
     chart.timeScale().setVisibleLogicalRange({ from, to });
 
     return () => {
+      unwatchTheme();
       priceLinesRef.current.forEach((l) => series.removePriceLine(l));
       priceLinesRef.current = [];
       chart.remove();

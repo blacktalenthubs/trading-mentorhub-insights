@@ -5,10 +5,20 @@
  */
 
 import { useEffect, useRef, useState, useMemo } from "react";
-import { createChart, CandlestickSeries, ColorType, createSeriesMarkers } from "lightweight-charts";
+import { createChart, CandlestickSeries, createSeriesMarkers } from "lightweight-charts";
 import type { IChartApi, ISeriesApi, ISeriesMarkersPluginApi } from "lightweight-charts";
 import { Play, Pause, SkipBack, SkipForward, X, Maximize2, Minimize2 } from "lucide-react";
 import { useAuthStore } from "../stores/auth";
+import { chartThemeOptions, watchChartTheme, type ChartDarkPalette } from "../lib/chartTheme";
+
+// Dark-mode palette; light colors derive in lib/chartTheme. The background
+// used to be hardcoded dark, so the replay stayed dark in light mode too.
+const REPLAY_DARK: ChartDarkPalette = {
+  background: "#080d19",
+  textColor: "#64748b",
+  gridColor: "rgba(255,255,255,0.02)",
+  borderColor: "rgba(148, 163, 184, 0.15)",
+};
 
 interface ReplayData {
   alert: {
@@ -165,20 +175,18 @@ export default function ChartReplay({ alertId, onClose }: Props) {
   useEffect(() => {
     if (!containerRef.current || !data || data.bars.length === 0) return;
 
+    const themeOpts = chartThemeOptions(REPLAY_DARK);
     const chart = createChart(containerRef.current, {
       layout: {
-        background: { type: ColorType.Solid, color: "#080d19" },
-        textColor: "#64748b",
+        ...themeOpts.layout,
         fontSize: 13,
       },
-      grid: {
-        vertLines: { color: "rgba(255,255,255,0.02)" },
-        horzLines: { color: "rgba(255,255,255,0.02)" },
-      },
+      grid: themeOpts.grid,
       width: containerRef.current.clientWidth,
       height: containerRef.current.clientHeight || 500,
       crosshair: { mode: 0 }, // No crosshair during replay
       rightPriceScale: {
+        ...themeOpts.rightPriceScale,
         autoScale: true,
         // Bigger margins so entry / stop / T1 / T2 lines all sit inside the
         // visible price range (not cut off by candle-only auto-fit)
@@ -186,6 +194,7 @@ export default function ChartReplay({ alertId, onClose }: Props) {
         borderVisible: false,
       },
       timeScale: {
+        ...themeOpts.timeScale,
         rightOffset: 2,
         barSpacing: 9,   // moderate — readable but not huge blocks
         minBarSpacing: 4,
@@ -231,6 +240,7 @@ export default function ChartReplay({ alertId, onClose }: Props) {
 
     chartRef.current = chart;
     seriesRef.current = series;
+    const unwatchTheme = watchChartTheme(chart, REPLAY_DARK);
     // v5 markers API — attach plugin once, reuse for updates
     try {
       markersRef.current = createSeriesMarkers(series, []);
@@ -278,7 +288,7 @@ export default function ChartReplay({ alertId, onClose }: Props) {
       }
     };
     window.addEventListener("resize", handleResize);
-    return () => { window.removeEventListener("resize", handleResize); chart.remove(); };
+    return () => { unwatchTheme(); window.removeEventListener("resize", handleResize); chart.remove(); };
   }, [data]);
 
   // Resize on fullscreen toggle

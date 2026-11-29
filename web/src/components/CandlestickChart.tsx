@@ -1,10 +1,21 @@
 /** Candlestick chart using lightweight-charts v5, with MA/VWAP overlays. */
 
 import { useEffect, useRef, useState, Component, type ReactNode } from "react";
-import { createChart, CandlestickSeries, LineSeries, HistogramSeries, createSeriesMarkers, ColorType, LineStyle } from "lightweight-charts";
+import { createChart, CandlestickSeries, LineSeries, HistogramSeries, createSeriesMarkers, LineStyle } from "lightweight-charts";
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
 import type { OHLCBar, ChartLevel } from "../api/hooks";
 import { computeSMA, computeEMA, computeVWAP, computeSMA30W } from "../lib/indicators";
+import { chartThemeOptions, watchChartTheme, type ChartDarkPalette } from "../lib/chartTheme";
+
+// Dark-mode palette for this chart; light colors derive in lib/chartTheme.
+// The background used to be read once at creation, so a Dark → Light toggle
+// left the chart dark (Victor, 2026-11-29) — watchChartTheme reapplies on toggle.
+const CANDLE_DARK: ChartDarkPalette = {
+  background: "#050810",
+  textColor: "#64748b",
+  gridColor: "rgba(148, 163, 184, 0.07)",
+  borderColor: "rgba(148, 163, 184, 0.15)",
+};
 
 interface IndicatorConfig {
   key: string; // "sma20" | "sma50" | "ema9" | "vwap"
@@ -111,12 +122,11 @@ function CandlestickChartInner({
     // chrome/layout differs (the Electron desktop app was cutting it off).
     const autoFill = !(height > 0);
 
-    const isLight = document.documentElement.classList.contains("light");
+    const themeOpts = chartThemeOptions(CANDLE_DARK);
 
     const chart = createChart(containerRef.current, {
       layout: {
-        background: { type: ColorType.Solid, color: isLight ? "#ffffff" : "#050810" },
-        textColor: "#64748b",
+        ...themeOpts.layout,
         // Smaller axis/price-line label font so the full-word trade labels
         // (Entry/Stop/Target) + level codes don't clutter the right axis.
         fontSize: 11,
@@ -129,10 +139,12 @@ function CandlestickChartInner({
       ...(autoFill ? { autoSize: true } : { width: containerRef.current.clientWidth, height }),
       crosshair: { mode: 1 },
       rightPriceScale: {
+        ...themeOpts.rightPriceScale,
         autoScale: true,
         scaleMargins: { top: 0.1, bottom: 0.1 },
       },
       timeScale: {
+        ...themeOpts.timeScale,
         rightOffset: 5,
         minBarSpacing: 3,
       },
@@ -160,6 +172,9 @@ function CandlestickChartInner({
     chartRef.current = chart;
     seriesRef.current = series;
     markersApiRef.current = null;  // markers attach to the series; recreate on new series
+    // Re-theme the canvas when the app theme toggles (canvas colors don't
+    // follow CSS variables like the rest of the app).
+    const unwatchTheme = watchChartTheme(chart, CANDLE_DARK);
 
     // Click-to-add (registered ONCE per chart, in the creation effect — not the
     // data effect, which re-runs every tick and would stack handlers → one click
@@ -187,6 +202,7 @@ function CandlestickChartInner({
     if (!autoFill) window.addEventListener("resize", handleResize);
 
     return () => {
+      unwatchTheme();
       if (!autoFill) window.removeEventListener("resize", handleResize);
       chart.remove();
     };

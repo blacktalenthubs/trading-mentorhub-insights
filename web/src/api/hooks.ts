@@ -641,18 +641,6 @@ export function useSectorsWatchlist() {
   });
 }
 
-// --- Master watchlist (admin) — the curated ~82-name platform universe, grouped by sector ---
-export interface MasterWatchlistGroup { id: number; name: string; color: string | null; symbols: string[] }
-export interface MasterWatchlist { count: number; groups: MasterWatchlistGroup[]; ungrouped: string[] }
-export function useMasterWatchlistView(enabled: boolean) {
-  return useQuery({
-    queryKey: ["master-watchlist-view"],
-    queryFn: () => api.get<MasterWatchlist>("/admin/master-watchlist"),
-    staleTime: 60_000,
-    enabled,
-  });
-}
-
 // Trading-page watchlist redesign — the "signal fired today" amber dot (symbols on
 // the user's alerts for today's ET session).
 export function useWatchlistSignalsToday() {
@@ -1196,7 +1184,12 @@ export function useAddSymbol() {
       toast.error(detail || "Failed to add symbol");
     },
     onSuccess: (_data, symbol) => toast.success(`${symbol} added`),
-    onSettled: () => qc.invalidateQueries({ queryKey: ["watchlist"] }),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["watchlist"] });
+      // The scanner is per-user — a new symbol needs its row computed so it
+      // shows in the sidebar with a price instead of waiting for the poll.
+      qc.invalidateQueries({ queryKey: ["scanner"] });
+    },
   });
 }
 
@@ -1231,7 +1224,10 @@ export function useRemoveSymbol() {
       toast.error("Failed to remove symbol");
     },
     onSuccess: (_data, symbol) => toast.success(`${symbol} removed`),
-    onSettled: () => qc.invalidateQueries({ queryKey: ["watchlist"] }),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["watchlist"] });
+      qc.invalidateQueries({ queryKey: ["scanner"] });
+    },
   });
 }
 
