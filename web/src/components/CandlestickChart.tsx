@@ -6,6 +6,8 @@ import type { IChartApi, ISeriesApi } from "lightweight-charts";
 import type { OHLCBar, ChartLevel } from "../api/hooks";
 import { computeSMA, computeEMA, computeVWAP, computeSMA30W } from "../lib/indicators";
 import { chartThemeOptions, watchChartTheme, type ChartDarkPalette } from "../lib/chartTheme";
+import { computeVolumeProfile, completedWeekBars, VP_DAILY_BARS, type VolumeProfileResult } from "../lib/volumeProfile";
+import { VolumeProfilePrimitive } from "../lib/vpPrimitive";
 
 // Dark-mode palette for this chart; light colors derive in lib/chartTheme.
 // The background used to be read once at creation, so a Dark → Light toggle
@@ -24,11 +26,12 @@ interface IndicatorConfig {
 
 interface Props {
   data: OHLCBar[];
-  /** Longer same-interval series used ONLY to compute the moving averages, so
-   *  a 200 SMA has values across the whole display window (the 1y daily display
-   *  fetch leaves only ~52 bars past the 200 SMA's first point, so the line
-   *  starts partway into the chart). Drawn points are trimmed to the display
-   *  window; candles, VWAP and the volume profile never read this series. */
+  /** Longer same-interval series used to compute the moving averages (so a
+   *  200 SMA has values across the whole display window — the 1y daily
+   *  display fetch leaves only ~52 bars past the 200 SMA's first point, so
+   *  the line starts partway into the chart) and, on the weekly chart, the
+   *  volume profile's 150 completed weeks. Drawn MA points are trimmed to
+   *  the display window; candles and VWAP never read this series. */
   historyData?: OHLCBar[];
   levels?: ChartLevel[];
   /** User-drawn S/R lines — rendered solid + always shown (no dedup). */
@@ -47,6 +50,12 @@ interface Props {
   hideWicks?: boolean;
   /** Volume histogram + volume MA at the bottom of the chart. */
   showVolume?: boolean;
+  /** Volume Profile window (Victor's VP PRO layout): "daily" = profile over
+   *  the last 150 daily bars of the display series; "weekly" = profile over
+   *  the last 150 completed weeks of historyData. Undefined on intraday
+   *  timeframes — VP is a daily/weekly tool in his doctrine, so the "vp"
+   *  indicator draws nothing there. */
+  profileTf?: "daily" | "weekly";
   /** Alert markers — arrows on the bars where signals fired for this symbol. */
   alertMarkers?: { created_at: string; direction: string; grade?: string | null }[];
   /** Direction badge in the TradePanel overlay. Defaults to "LONG" when entry > stop. */
@@ -87,6 +96,7 @@ function CandlestickChartInner({
   weeklyEmas,
   hideWicks = false,
   showVolume = true,
+  profileTf,
   alertMarkers = [],
   direction,
   showTradePanel = true,
@@ -97,6 +107,7 @@ function CandlestickChartInner({
   const lineSeriesRefs = useRef<ISeriesApi<"Line">[]>([]);
   const volumeSeriesRefs = useRef<any[]>([]);
   const volumeHistRef = useRef<any>(null);
+  const vpPrimitiveRef = useRef<VolumeProfilePrimitive | null>(null);
   const markersApiRef = useRef<any>(null);
   const priceLinesRef = useRef<any[]>([]);
   // OHLC legend (top-left) — follows the crosshair, defaults to the latest bar.
@@ -171,6 +182,12 @@ function CandlestickChartInner({
 
     chartRef.current = chart;
     seriesRef.current = series;
+    // Volume Profile histogram — a series primitive, so lightweight-charts
+    // repaints it on scroll/zoom/resize/theme changes. Data is pushed into
+    // it from the data effect (setProfile); it draws nothing until then.
+    const vpPrim = new VolumeProfilePrimitive();
+    series.attachPrimitive(vpPrim);
+    vpPrimitiveRef.current = vpPrim;
     markersApiRef.current = null;  // markers attach to the series; recreate on new series
     // Re-theme the canvas when the app theme toggles (canvas colors don't
     // follow CSS variables like the rest of the app).
@@ -409,6 +426,9 @@ function CandlestickChartInner({
     // Flat MA price lines are created AFTER the price-line cleanup below (otherwise
     // they'd be wiped) — collect them here during the indicator loop.
     const flatLines: { price: number; color: string; title: string }[] = [];
+    // Volume Profile result, computed in the indicator loop and rendered
+    // after the same cleanup (histogram primitive + POC/VAH/VAL lines).
+    let vpProfile: VolumeProfileResult | null = null;
     for (const ind of indicators) {
       // Fair Value Bands — 20-period SMA basis ± 2σ. Mirrors the weekly Fair Value Swing pine: on the
       // "W" timeframe this IS the weekly fair value (buy pullbacks to a rising basis, trim at the upper
@@ -446,55 +466,37 @@ function CandlestickChartInner({
         continue;
       }
 
-      // Smart Money Zones — volume profile over the loaded candles (mirrors the SMZ pine + a paid
-      // TradingView Volume Profile). Bin the price range, spread each bar's volume across its high-low
-      // (TV-faithful), find the POC + the 70% value area. Institutional Buying = POC→VA-high, Smart
-      // Money = VA-low→POC. Drawn as labeled price lines so the pattern (where price sits vs the
-      // high-volume shelf) reads at a glance.
-      if (ind.key === "smz") {
-        const prof = sortedRaw.filter((b) => b.high != null && b.low != null);
-        const totVol = prof.reduce((a, b) => a + (b.volume || 0), 0);
-        if (prof.length > 20 && totVol > 0) {
-          const hi = Math.max(...prof.map((b) => b.high));
-          const lo = Math.min(...prof.map((b) => b.low));
-          const bins = 50;
-          const binw = (hi - lo) / bins;
-          if (binw > 0) {
-            const vp = new Array(bins).fill(0);
-            for (const b of prof) {
-              const lob = Math.max(0, Math.min(bins - 1, Math.floor((b.low - lo) / binw)));
-              const hib = Math.max(0, Math.min(bins - 1, Math.floor((b.high - lo) / binw)));
-              const vper = (b.volume || 0) / (hib - lob + 1);
-              for (let k = lob; k <= hib; k++) vp[k] += vper;
-            }
-            let pocI = 0;
-            for (let k = 1; k < bins; k++) if (vp[k] > vp[pocI]) pocI = k;
-            const tot = vp.reduce((a: number, c: number) => a + c, 0);
-            let acc = vp[pocI], li = pocI, hj = pocI;
-            while (acc < 0.7 * tot && (li > 0 || hj < bins - 1)) {
-              const left = li > 0 ? vp[li - 1] : -1;
-              const right = hj < bins - 1 ? vp[hj + 1] : -1;
-              if (right >= left && hj < bins - 1) { hj++; acc += vp[hj]; }
-              else if (li > 0) { li--; acc += vp[li]; }
-              else break;
-            }
-            const poc = lo + (pocI + 0.5) * binw;
-            const vaHigh = lo + (hj + 1) * binw;
-            const vaLow = lo + li * binw;
-            const zone: { price: number; color: string; style: number; title: string }[] = [
-              { price: vaHigh, color: "#2962ff", style: 0, title: "Institutional Buying" },
-              { price: poc, color: "#f59e0b", style: 2, title: "POC" },
-              { price: vaLow, color: "#d500f9", style: 0, title: "Smart Money" },
-            ];
-            for (const z of zone) {
-              const line = seriesRef.current!.createPriceLine({
-                price: z.price, color: z.color, lineWidth: 2, lineStyle: z.style as any,
-                axisLabelVisible: true, title: z.title,
-              });
-              priceLinesRef.current.push(line);
-            }
-            drawnIndicators.push({ key: "smz", color: "#2962ff", label: "Smart Money Zones" });
-          }
+      // Volume Profile — Victor's VP PRO layout, replacing the old SMZ
+      // element (2026-11-29). SMZ binned whatever candles were loaded with
+      // an equal-split distribution and labeled the value-area edges
+      // "Institutional Buying" / "Smart Money"; this is the real profile —
+      // the Python VP map's construction (35 rows, overlap distribution,
+      // two-row 70% value-area growth) over the map's windows: last 150
+      // daily bars on D, last 150 completed weeks on W. The desk's
+      // POC/VAH/VAL therefore land on the same numbers as his signal stack
+      // and the morning card. Only the computation happens here — the
+      // histogram (series primitive) and the lines render after the
+      // price-line cleanup below.
+      if (ind.key === "vp") {
+        if (profileTf === "daily") {
+          const src = deduped.slice(-VP_DAILY_BARS);
+          vpProfile = computeVolumeProfile(
+            src.map((b) => ({ high: b.high, low: b.low, volume: b.volume })),
+          );
+        } else if (profileTf === "weekly") {
+          const wsrc = historyData && historyData.length > data.length ? historyData : data;
+          const wbars = wsrc
+            .filter((b) => Number.isFinite(b.high) && Number.isFinite(b.low))
+            .map((b) => ({
+              date: b.timestamp.split(" ")[0],
+              high: b.high,
+              low: b.low,
+              volume: b.volume ?? 0,
+            }));
+          vpProfile = computeVolumeProfile(completedWeekBars(wbars));
+        }
+        if (vpProfile) {
+          drawnIndicators.push({ key: "vp", color: "#f59e0b", label: "Volume Profile" });
         }
         continue;
       }
@@ -577,6 +579,27 @@ function CandlestickChartInner({
         axisLabelVisible: true, title: fl.title,
       });
       priceLinesRef.current.push(line);
+    }
+
+    // Volume Profile — push the histogram into the series primitive and
+    // create the POC/VAH/VAL lines here, after the cleanup, so they survive
+    // to render (the old SMZ lines were created inside the indicator loop
+    // and wiped by that same cleanup — they never painted). A null profile
+    // (toggle off, or an intraday timeframe) clears the histogram.
+    vpPrimitiveRef.current?.setProfile(vpProfile);
+    if (vpProfile) {
+      const vpLineSpecs: { price: number; color: string; title: string; width: number }[] = [
+        { price: vpProfile.vah, color: "#2962ff", title: "VAH", width: 1 },
+        { price: vpProfile.poc, color: "#f59e0b", title: "POC", width: 2 },
+        { price: vpProfile.val, color: "#2962ff", title: "VAL", width: 1 },
+      ];
+      for (const vl of vpLineSpecs) {
+        const line = seriesRef.current!.createPriceLine({
+          price: vl.price, color: vl.color, lineWidth: vl.width as any,
+          lineStyle: LineStyle.Solid, axisLabelVisible: true, title: vl.title,
+        });
+        priceLinesRef.current.push(line);
+      }
     }
 
     // Price lines — short labels + nearby-dedup.
@@ -674,7 +697,7 @@ function CandlestickChartInner({
     } else {
       timeScale.fitContent();
     }
-  }, [data, levels, userLevels, entry, stop, target, indicators, weeklyEmas, hideWicks, showVolume, alertMarkers]);
+  }, [data, historyData, profileTf, levels, userLevels, entry, stop, target, indicators, weeklyEmas, hideWicks, showVolume, alertMarkers]);
 
   // Toggle pan/zoom off while drawing so a click drops a level cleanly.
   useEffect(() => {

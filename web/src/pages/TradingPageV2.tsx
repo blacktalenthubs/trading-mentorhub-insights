@@ -173,18 +173,22 @@ const ALL_INDICATORS: IndicatorDef[] = [
   { key: "sma30w", label: "SMA 30W", color: "#E65100", group: "sma" },
   { key: "vwap", label: "VWAP", color: "#e879f9", group: "other" },
   { key: "fvbands", label: "FV Bands", color: "#fb923c", group: "other" },
-  { key: "smz", label: "Smart Money Zones", color: "#2962ff", group: "other" },
+  // Volume Profile (VP PRO layout) — replaces Smart Money Zones 2026-11-29.
+  // Draws only on the Daily and Weekly charts (see CandlestickChart profileTf).
+  { key: "vp", label: "Volume Profile", color: "#f59e0b", group: "other" },
 ];
 
 // Key EMAs always on by default: 8 / 21 / 50 / 100 / 200.
 // Plus Victor's SMA set (2026-11-27): 8 / 21 / 50 / 200 + the 30-week.
-const DEFAULT_INDICATORS = new Set(["ema8", "ema21", "ema50", "ema100", "ema200", "sma8", "sma21", "sma50", "sma200", "sma30w"]);
+// Plus the Volume Profile (2026-11-29) — default ON for the D and W charts.
+const DEFAULT_INDICATORS = new Set(["ema8", "ema21", "ema50", "ema100", "ema200", "sma8", "sma21", "sma50", "sma200", "sma30w", "vp"]);
 
 function loadSavedIndicators(): Set<string> | null {
   try {
-    // v3 key — bumped 2026-11-27 when Victor's SMA set (8/21/50/200 + 30W)
-    // joined the defaults. (v2 was bumped 2026-05-21 for the EMA defaults.)
-    const raw = localStorage.getItem("chart_indicators_v3");
+    // v4 key — bumped 2026-11-29 when the Volume Profile replaced Smart
+    // Money Zones and joined the defaults. (v3 was bumped 2026-11-27 for
+    // Victor's SMA set; v2 was bumped 2026-05-21 for the EMA defaults.)
+    const raw = localStorage.getItem("chart_indicators_v4");
     if (!raw) return null;
     const arr = JSON.parse(raw);
     if (!Array.isArray(arr) || arr.length === 0) return null;
@@ -1729,7 +1733,7 @@ export default function TradingPageV2() {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
       else next.add(key);
-      localStorage.setItem("chart_indicators_v3", JSON.stringify([...next]));
+      localStorage.setItem("chart_indicators_v4", JSON.stringify([...next]));
       return next;
     });
   }
@@ -2671,6 +2675,7 @@ export default function TradingPageV2() {
                 return bars;
               })()}
               historyData={tf.label === "D" || tf.label === "W" ? historyOhlcv : undefined}
+              profileTf={tf.label === "D" ? "daily" : tf.label === "W" ? "weekly" : undefined}
               showTradePanel={false}
               levels={showLevels ? chartLevels : []}
               userLevels={userLevels ?? []}
