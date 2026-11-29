@@ -19,12 +19,28 @@
  *   - Daily chart: the last 150 daily bars, including the latest session.
  *   - Weekly chart: the last 150 COMPLETED weeks (the current week's bar is
  *     still forming and is excluded).
+ *
+ *  Nodes (same Python rule — a node is named only when it qualifies):
+ *   - Interior rows only (rows 1..33; the two edge rows never qualify), and
+ *     the POC row itself is excluded.
+ *   - HVN: a local peak — row volume >= both neighbours — at >= 55% of the
+ *     POC row's volume.
+ *   - LVN: a local valley — row volume <= both neighbours — at <= 25% of
+ *     the POC row's volume, and > 0 (an empty row is not a valley).
+ *   - Nodes are single rows priced at the row center (no zone merging).
  */
 
 export interface VPBar {
   high: number;
   low: number;
   volume: number;
+}
+
+export interface VPNode {
+  /** Row index (0 = lowest price row). */
+  index: number;
+  /** Row-center price — the node's level. */
+  price: number;
 }
 
 export interface VolumeProfileResult {
@@ -42,11 +58,17 @@ export interface VolumeProfileResult {
   poc: number;
   vah: number;
   val: number;
+  /** High-volume nodes (local peaks >= 55% of the POC row), price ascending. */
+  hvns: VPNode[];
+  /** Low-volume nodes (local valleys <= 25% of the POC row, > 0), price ascending. */
+  lvns: VPNode[];
   totalVolume: number;
 }
 
 export const VP_ROWS = 35;
 export const VP_VA_PCT = 70;
+export const VP_HVN_PCT = 55;
+export const VP_LVN_PCT = 25;
 export const VP_DAILY_BARS = 150;
 export const VP_WEEKLY_BARS = 150;
 
@@ -111,6 +133,31 @@ export function computeVolumeProfile(bars: VPBar[]): VolumeProfileResult | null 
     }
   }
 
+  // Nodes — the Python map's qualification, mirrored exactly: interior
+  // rows only, POC row excluded, local peak >= 55% of the POC row = HVN,
+  // local valley <= 25% (and > 0) = LVN. Single rows at the row center.
+  const maxV = vol[poc];
+  const hvns: VPNode[] = [];
+  const lvns: VPNode[] = [];
+  for (let k = 1; k < VP_ROWS - 1; k++) {
+    if (k === poc) continue;
+    const price = lo + (k + 0.5) * bs;
+    if (
+      vol[k] >= vol[k - 1] &&
+      vol[k] >= vol[k + 1] &&
+      vol[k] >= (maxV * VP_HVN_PCT) / 100
+    ) {
+      hvns.push({ index: k, price });
+    } else if (
+      vol[k] <= vol[k - 1] &&
+      vol[k] <= vol[k + 1] &&
+      vol[k] <= (maxV * VP_LVN_PCT) / 100 &&
+      vol[k] > 0
+    ) {
+      lvns.push({ index: k, price });
+    }
+  }
+
   return {
     rows: vol,
     lo,
@@ -121,6 +168,8 @@ export function computeVolumeProfile(bars: VPBar[]): VolumeProfileResult | null 
     poc: lo + (poc + 0.5) * bs,
     vah: lo + (up + 1) * bs,
     val: lo + dn * bs,
+    hvns,
+    lvns,
     totalVolume: total,
   };
 }

@@ -1,7 +1,9 @@
 /** Volume Profile histogram — a lightweight-charts series primitive that
  *  draws the profile's price rows as horizontal bars anchored to the right
  *  edge of the chart pane (TradingView-style): value-area rows in blue, rows
- *  outside the value area in muted slate, the POC row in amber.
+ *  outside the value area in muted slate, the POC row in amber. HVN node
+ *  rows draw in a saturated violet and LVN node rows pale with a hollow
+ *  outline, so the nodes read at a glance inside the histogram.
  *
  *  Colors are chosen at draw time from the app theme (lib/chartTheme's
  *  isLightTheme), and the chart repaints primitives whenever the theme
@@ -45,6 +47,11 @@ class VolumeProfileRenderer implements IPrimitivePaneRenderer {
       const vaColor = light ? "rgba(41, 98, 255, 0.40)" : "rgba(41, 98, 255, 0.48)";
       const outColor = light ? "rgba(100, 116, 139, 0.25)" : "rgba(100, 116, 139, 0.33)";
       const pocColor = light ? "rgba(217, 119, 6, 0.80)" : "rgba(245, 158, 11, 0.85)";
+      const hvnColor = light ? "rgba(147, 51, 234, 0.78)" : "rgba(168, 85, 247, 0.88)";
+      const lvnFill = light ? "rgba(100, 116, 139, 0.10)" : "rgba(148, 163, 184, 0.10)";
+      const lvnEdge = light ? "rgba(100, 116, 139, 0.55)" : "rgba(148, 163, 184, 0.65)";
+      const hvnRows = new Set(p.hvns.map((n) => n.index));
+      const lvnRows = new Set(p.lvns.map((n) => n.index));
       for (let k = 0; k < p.rows.length; k++) {
         const v = p.rows[k];
         if (!(v > 0)) continue;
@@ -55,8 +62,23 @@ class VolumeProfileRenderer implements IPrimitivePaneRenderer {
         const h = Math.max(1, Math.abs(yBot - yTop) - 1);
         if (y + h < 0 || y > height) continue;
         const w = Math.max(1, (v / state.maxVolume) * maxBar);
+        if (lvnRows.has(k)) {
+          // LVN — pale fill with a hollow outline.
+          ctx.fillStyle = lvnFill;
+          ctx.fillRect(width - w, y, w, h);
+          ctx.strokeStyle = lvnEdge;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(width - w + 0.5, y + 0.5, w - 1, h - 1);
+          continue;
+        }
         ctx.fillStyle =
-          k === p.pocIndex ? pocColor : k >= p.valIndex && k <= p.vahIndex ? vaColor : outColor;
+          k === p.pocIndex
+            ? pocColor
+            : hvnRows.has(k)
+              ? hvnColor
+              : k >= p.valIndex && k <= p.vahIndex
+                ? vaColor
+                : outColor;
         ctx.fillRect(width - w, y, w, h);
       }
     });
