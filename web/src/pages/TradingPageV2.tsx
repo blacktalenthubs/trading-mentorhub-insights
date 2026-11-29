@@ -266,7 +266,7 @@ function CompactWatchlistRow({
       <button
         onClick={onClick}
         title={`${signal.symbol} $${fmt(displayPrice)}`}
-        className={`group relative w-full py-2 text-center text-[11px] font-bold transition-colors ${
+        className={`group relative w-full py-2 text-center text-[11px] font-bold transition-colors touch-manipulation ${
           selected
             ? "text-accent bg-accent/[0.08] border-l-2 border-accent"
             : "text-text-secondary hover:text-text-primary hover:bg-surface-2/60 border-l-2 border-transparent"
@@ -277,10 +277,23 @@ function CompactWatchlistRow({
     );
   }
 
+  // The row is a div, NOT a <button>: it contains two real buttons (star,
+  // remove) and interactive content nested inside a <button> is invalid
+  // HTML whose taps mobile Safari handles unreliably — the row, star and
+  // X all read as dead (Victor, 2026-11-29). Div + role/button keeps one
+  // clean tap target with the inner buttons stopPropagation-ing theirs.
   return (
-    <button
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onClick}
-      className={`group relative flex w-full items-center px-2.5 py-2 text-left transition-all duration-100 ${
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onClick();
+        }
+      }}
+      className={`group relative flex w-full items-center px-2.5 py-2 text-left transition-all duration-100 cursor-pointer touch-manipulation ${
         selected
           ? "bg-accent/[0.06] border-l-2 border-accent"
           : "border-l-2 border-transparent hover:bg-surface-2/60"
@@ -341,7 +354,7 @@ function CompactWatchlistRow({
           </svg>
         </button>
       )}
-    </button>
+    </div>
   );
 }
 
@@ -1987,6 +2000,53 @@ export default function TradingPageV2() {
     return [...groups.entries()].sort((a, b) => (orderByName.get(a[0]) ?? 98) - (orderByName.get(b[0]) ?? 98));
   }, [filteredSignals, watchlistItems, wlGroups]);
 
+  /* ── Symbol stepping (Victor, 2026-11-29) ──────────────────────────────
+     ‹ › controls in the chart header walk the ACTIVE list (the tab he
+     last used) in the exact order the drawer renders it — Watchlist:
+     watchRows as-is; Favorites: the grouped rows flattened top-to-bottom
+     — so he can move name to name on the full chart without reopening
+     the drawer and hunting. Wraps at both ends. When the current symbol
+     isn't in the list, stepping starts at the first entry. */
+  const stepSymbols = useMemo(
+    () =>
+      watchView
+        ? watchRows.map((r) => r.symbol)
+        : groupedSignals.flatMap(([, rows]) => rows.map((r) => r.symbol)),
+    [watchView, watchRows, groupedSignals],
+  );
+  const stepIndex = selectedSymbol ? stepSymbols.indexOf(selectedSymbol) : -1;
+  const stepSymbol = (dir: 1 | -1) => {
+    if (stepSymbols.length === 0) return;
+    const next =
+      stepIndex === -1
+        ? 0
+        : (stepIndex + dir + stepSymbols.length) % stepSymbols.length;
+    selectSymbol(stepSymbols[next]);
+  };
+
+  // Desktop: ArrowLeft / ArrowRight step too — but never while typing in
+  // an input/select/textarea or with a modifier held.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (
+        t &&
+        (t.tagName === "INPUT" ||
+          t.tagName === "TEXTAREA" ||
+          t.tagName === "SELECT" ||
+          t.isContentEditable)
+      )
+        return;
+      e.preventDefault();
+      stepSymbol(e.key === "ArrowRight" ? 1 : -1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stepSymbols, stepIndex, selectedSymbol]);
+
   const renderWlRow = (s: SignalResult) => (
     <CompactWatchlistRow
       key={s.symbol}
@@ -2019,10 +2079,16 @@ export default function TradingPageV2() {
       </div>
 
       <div className="flex flex-1 overflow-hidden">
-      {/* ── Mobile backdrop when drawer open ── */}
+      {/* ── Mobile backdrop when drawer open ──
+          Layering (fix 2026-11-29): the drawer and its backdrop must sit
+          ABOVE the mobile signals panel (z-40) and the bottom tab bar
+          (z-50) — previously the backdrop was z-30 and the drawer z-40,
+          so those fixed siblings painted and hit-tested over the drawer's
+          lower rows, and the drawer never owned its taps end-to-end.
+          Toasts (z-100) and the update prompt (z-200) stay above. ── */}
       {mobileWatchlistOpen && (
         <div
-          className="fixed inset-0 z-30 bg-black/60 md:hidden"
+          className="fixed inset-0 z-[55] bg-black/60 md:hidden"
           onClick={() => setMobileWatchlistOpen(false)}
           aria-hidden="true"
         />
@@ -2030,7 +2096,7 @@ export default function TradingPageV2() {
 
       {/* ── LEFT: Compact Watchlist ── */}
       <aside
-        className={`flex flex-col bg-surface-1 border-r border-border-subtle shrink-0 transition-all duration-200 fixed inset-y-0 left-0 z-40 md:static md:translate-x-0 ${
+        className={`flex flex-col bg-surface-1 border-r border-border-subtle shrink-0 transition-all duration-200 fixed inset-y-0 left-0 z-[60] md:static md:translate-x-0 ${
           mobileWatchlistOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"
         }`}
         style={{ width: typeof window !== "undefined" && window.innerWidth < 768 ? 280 : watchlistWidth }}
@@ -2084,7 +2150,7 @@ export default function TradingPageV2() {
           <div className="px-2 py-1.5 border-b border-border-subtle shrink-0 flex items-center gap-1.5">
             <button
               onClick={() => setWlTab("fav")}
-              className={`flex-1 text-[11px] font-semibold px-3 py-1.5 rounded-md border transition-colors ${
+              className={`flex-1 text-[11px] font-semibold px-3 py-1.5 rounded-md border transition-colors touch-manipulation ${
                 !watchView
                   ? "bg-accent/15 text-accent border-accent/40"
                   : "bg-surface-2 text-text-muted border-border-subtle hover:bg-surface-3"
@@ -2095,7 +2161,7 @@ export default function TradingPageV2() {
             </button>
             <button
               onClick={() => setWlTab("watch")}
-              className={`flex-1 text-[11px] font-semibold px-3 py-1.5 rounded-md border transition-colors ${
+              className={`flex-1 text-[11px] font-semibold px-3 py-1.5 rounded-md border transition-colors touch-manipulation ${
                 watchView
                   ? "bg-accent/15 text-accent border-accent/40"
                   : "bg-surface-2 text-text-muted border-border-subtle hover:bg-surface-3"
@@ -2165,8 +2231,11 @@ export default function TradingPageV2() {
           </div>
         )}
 
-        {/* Symbol list */}
-        <div className="flex-1 overflow-y-auto no-scrollbar">
+        {/* Symbol list — min-h-0 lets the flex column actually bound this
+            box (without it iOS Safari lets the item size to content and
+            the scroll never engages); overscroll-contain keeps the touch
+            scroll inside the list instead of chaining to the page. */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain no-scrollbar">
           {isLoading && (
             <div className="p-3 text-center">
               <Loader2 className="h-3 w-3 animate-spin text-text-faint mx-auto" />
@@ -2300,6 +2369,32 @@ export default function TradingPageV2() {
               </>
             ) : (
               <span className="text-sm text-text-faint">Select a symbol</span>
+            )}
+            {/* Symbol stepping — prev/next in the active watchlist tab's
+                order, with his position in the list (Victor, 2026-11-29:
+                so the drawer doesn't have to reopen for every name). */}
+            {stepSymbols.length > 0 && (
+              <div className="flex items-center gap-0.5 shrink-0 ml-1">
+                <button
+                  onClick={() => stepSymbol(-1)}
+                  aria-label="Previous symbol in list"
+                  title="Previous symbol in list"
+                  className="p-1.5 rounded text-text-muted hover:text-text-primary hover:bg-surface-2/60 active:bg-surface-2 transition-colors touch-manipulation"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <span className="text-[10px] font-mono tabular-nums text-text-faint whitespace-nowrap">
+                  {stepIndex >= 0 ? stepIndex + 1 : "–"} / {stepSymbols.length}
+                </span>
+                <button
+                  onClick={() => stepSymbol(1)}
+                  aria-label="Next symbol in list"
+                  title="Next symbol in list"
+                  className="p-1.5 rounded text-text-muted hover:text-text-primary hover:bg-surface-2/60 active:bg-surface-2 transition-colors touch-manipulation"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
             )}
           </div>
 
