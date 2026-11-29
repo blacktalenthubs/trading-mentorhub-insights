@@ -20,8 +20,6 @@ import {
   useAlertsForWeek,
   useWatchlist,
   useWatchlistGroups,
-  useMasterWatchlistView,
-  useMe,
   useAddSymbol,
   useRemoveSymbol,
   useToggleWatchlistFocus,
@@ -1665,34 +1663,54 @@ export default function TradingPageV2() {
   const { data: wlGroups } = useWatchlistGroups();
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
 
-  // Sidebar tabs (2026-11-28, Victor): exactly two — Favorites (his starred
-  // names) and Master (the curated platform list, admin). The old
-  // All/Core/Watch separation and the Editor's Picks block are gone:
-  // "Beside the charts, I want to see the master and favorite."
-  const [wlTab, setWlTabState] = useState<"fav" | "master">(() => {
+  // Sidebar tabs (2026-11-29, Victor): exactly two — Favorites (his starred
+  // names, sectioned) and Watchlist (the plain research list: every other
+  // name on his /watchlist, flat). The Master tab is gone ("we don't need
+  // that master since it's just displaying zero"). Both tabs are views of
+  // the same API-backed list — the star moves a name between them, the X
+  // removes it entirely. The old All/Core/Watch separation and the Editor's
+  // Picks block are gone: "Beside the charts, I want to see the master and
+  // favorite." (2026-11-28; Master dropped the next day.)
+  const [wlTab, setWlTabState] = useState<"fav" | "watch">(() => {
     if (typeof window === "undefined") return "fav";
-    return localStorage.getItem("watchlist_tab") === "master" ? "master" : "fav";
+    return localStorage.getItem("watchlist_tab") === "watch" ? "watch" : "fav";
   });
-  function setWlTab(v: "fav" | "master") {
+  function setWlTab(v: "fav" | "watch") {
     setWlTabState(v);
     try { localStorage.setItem("watchlist_tab", v); } catch { /* ignore */ }
   }
-  const masterView = wlTab === "master";
-
-  const { data: me } = useMe();
-  const isAdmin = !!me?.is_admin;
-  const { data: masterData } = useMasterWatchlistView(isAdmin && masterView);
+  const watchView = wlTab === "watch";
+  // Research-list size: everything on his list that isn't starred.
+  const watchCount = (watchlistItems?.length ?? 0) - focusSymbols.size;
 
   const [searchFilter, setSearchFilter] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
   const searchUpper = searchFilter.trim().toUpperCase();
   const isValidTicker = /^[A-Z]{1,5}(-[A-Z]{3,4})?$/.test(searchUpper);
-  const canAdd = isValidTicker && searchUpper.length >= 1 && !watchlistSymbols.has(searchUpper);
+  // The search add action targets the ACTIVE tab (Victor, 2026-11-29):
+  //  - Favorites tab → the name becomes a favorite (add + star, or just the
+  //    star when it's already on his list).
+  //  - Watchlist tab → the name joins the plain research list (add only;
+  //    a name already on his list — favorite or not — needs no action).
+  const inWatchlist = watchlistSymbols.has(searchUpper);
+  const canAdd = isValidTicker && searchUpper.length >= 1 &&
+    (watchView ? !inWatchlist : !focusSymbols.has(searchUpper));
 
   function handleAddFromSearch() {
     if (!canAdd) return;
+    if (!watchView && inWatchlist) {
+      // Already listed — starring is the whole action.
+      toggleFocusMut.mutate(searchUpper, {
+        onSuccess: () => setSearchFilter(""),
+      });
+      return;
+    }
     addSymbol.mutate(searchUpper, {
-      onSuccess: () => setSearchFilter(""),
+      onSuccess: () => {
+        // Favorites tab: a fresh add still needs its star to land there.
+        if (!watchView) toggleFocusMut.mutate(searchUpper);
+        setSearchFilter("");
+      },
     });
   }
 
@@ -1860,26 +1878,68 @@ export default function TradingPageV2() {
   })();
 
   /* ── Filtered signals ── */
+  // User-chosen sort (persisted), shared by both sidebar tabs.
+  // %change/price pull from live prices.
+  const byWatchSort = (a: SignalResult, b: SignalResult) => {
+    const ca = livePrices[a.symbol]?.change_pct ?? 0;
+    const cb = livePrices[b.symbol]?.change_pct ?? 0;
+    const pa = livePrices[a.symbol]?.price ?? 0;
+    const pb = livePrices[b.symbol]?.price ?? 0;
+    switch (watchSort) {
+      case "change_desc": return cb - ca;
+      case "change_asc": return ca - cb;
+      case "price_desc": return pb - pa;
+      default: return a.symbol.localeCompare(b.symbol);
+    }
+  };
+
   const filteredSignals = signals
     ?.filter(
       (s) => !searchFilter || s.symbol.toLowerCase().includes(searchFilter.toLowerCase())
     )
     ?.filter((s) => focusSymbols.has(s.symbol))   // Favorites tab: starred names only
     ?.filter((s) => s.source === "watchlist")   // watchlist only — scanner "ideas" live on the Trade Ideas tab
-    // User-chosen sort (persisted). %change/price pull from live prices.
     ?.slice()
-    .sort((a, b) => {
-      const ca = livePrices[a.symbol]?.change_pct ?? 0;
-      const cb = livePrices[b.symbol]?.change_pct ?? 0;
-      const pa = livePrices[a.symbol]?.price ?? 0;
-      const pb = livePrices[b.symbol]?.price ?? 0;
-      switch (watchSort) {
-        case "change_desc": return cb - ca;
-        case "change_asc": return ca - cb;
-        case "price_desc": return pb - pa;
-        default: return a.symbol.localeCompare(b.symbol);
+    .sort(byWatchSort);
+
+  // Watchlist tab rows — the plain research list: every name on his
+  // /watchlist that isn't starred (starred names live on Favorites), flat,
+  // same sort. Rows normally come from the per-user scanner (any listed
+  // symbol gets a row with a close); a just-added symbol the scanner hasn't
+  // picked up yet gets a minimal row priced from the live-prices feed
+  // (/market/prices covers every watchlist symbol) so an add never looks
+  // broken or sits at $0.00.
+  const watchRows: SignalResult[] = (() => {
+    const scannerBySymbol = new Map(
+      (signals ?? []).map((s) => [s.symbol.toUpperCase(), s]),
+    );
+    const rows: SignalResult[] = [];
+    (watchlistItems ?? []).forEach((w) => {
+      const sym = w.symbol.toUpperCase();
+      if (focusSymbols.has(w.symbol) || focusSymbols.has(sym)) return;
+      if (searchFilter && !sym.toLowerCase().includes(searchFilter.toLowerCase())) return;
+      const scanned = scannerBySymbol.get(sym);
+      if (scanned && scanned.source === "watchlist") {
+        rows.push(scanned);
+      } else if (!scanned) {
+        rows.push({
+          symbol: w.symbol,
+          score: 0, grade: "", action_label: "", source: "watchlist",
+          entry: null, stop: null, target_1: null, target_2: null,
+          target_kind: null, trade_type: null, swing_eligible: null,
+          rr_ratio: null, support_status: "", pattern: "", direction: "",
+          near_support: false,
+          close: livePrices[w.symbol]?.price ?? livePrices[sym]?.price ?? null,
+          prior_day_low: null, ma20: null, ma50: null, prior_high: null,
+          prior_low: null, nearest_support: null, support_label: "",
+          distance_to_support: null, distance_pct: null, reentry_stop: null,
+          risk_per_share: null, bias: "", day_range: null,
+          volume_ratio: null, ref_day_high: null, ref_day_low: null,
+        });
       }
     });
+    return rows.sort(byWatchSort);
+  })();
 
   // The signals shown in the right panel — today/latest, or a chosen past session.
   const activeAlerts = rumiDayMode ? (rumiDateAlerts ?? []) : weekMode ? (weekAlerts ?? []) : signalDate ? (pastAlerts ?? []) : todayAlerts;
@@ -1922,58 +1982,6 @@ export default function TradingPageV2() {
     });
     return [...groups.entries()].sort((a, b) => (orderByName.get(a[0]) ?? 98) - (orderByName.get(b[0]) ?? 98));
   }, [filteredSignals, watchlistItems, wlGroups]);
-
-  // Admin master-watchlist list — the curated universe grouped by sector, searchable/
-  // collapsible, click a symbol to chart it. Separate from the personal-watchlist machinery.
-  const renderMasterList = () => {
-    const q = searchFilter.toLowerCase();
-    return (masterData?.groups ?? []).map((g) => {
-      const syms = q ? g.symbols.filter((sy) => sy.toLowerCase().includes(q)) : g.symbols;
-      if (syms.length === 0) return null;
-      const key = "M:" + g.name;
-      const isCollapsed = collapsedGroups.has(key);
-      return (
-        <div key={key}>
-          <button
-            onClick={() => setCollapsedGroups((prev) => { const nx = new Set(prev); if (nx.has(key)) nx.delete(key); else nx.add(key); return nx; })}
-            className="flex w-full items-center gap-1 px-2.5 py-1 text-[9px] font-bold uppercase tracking-wider text-amber-400/80 hover:text-amber-400 transition-colors"
-          >
-            <ChevronRight className={`h-2.5 w-2.5 transition-transform ${isCollapsed ? "" : "rotate-90"}`} />
-            {g.name}
-            <span className="ml-auto font-normal text-text-faint">{syms.length}</span>
-          </button>
-          {!isCollapsed && syms.map((sy) => {
-            const lp = livePrices[sy];
-            const chg = lp?.change_pct ?? null;
-            const isFocused = focusSymbols.has(sy);
-            return (
-              <div
-                key={sy}
-                className={`flex w-full items-center gap-1.5 px-2.5 py-1 transition-colors ${selectedSymbol === sy ? "bg-accent/15" : "hover:bg-surface-2"}`}
-              >
-                <button
-                  onClick={(e) => { e.stopPropagation(); toggleFocusMut.mutate(sy); }}
-                  title={isFocused ? `Remove ${sy} from favorites` : `Add ${sy} to favorites`}
-                  className={isFocused ? "text-amber-400" : "text-text-faint transition-colors hover:text-amber-400"}
-                >
-                  <Star className="h-3 w-3" fill={isFocused ? "currentColor" : "none"} />
-                </button>
-
-                <button onClick={() => selectSymbol(sy)} className="flex flex-1 items-center gap-2 text-left">
-                  <span className="font-mono text-[11px] font-semibold text-text-primary">{sy}</span>
-                  {chg != null && (
-                    <span className={`ml-auto font-mono text-[10px] ${chg >= 0 ? "text-bullish-text" : "text-bearish-text"}`}>
-                      {chg >= 0 ? "+" : ""}{chg.toFixed(2)}%
-                    </span>
-                  )}
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      );
-    });
-  };
 
   const renderWlRow = (s: SignalResult) => (
     <CompactWatchlistRow
@@ -2066,14 +2074,14 @@ export default function TradingPageV2() {
           </div>
         </div>
 
-        {/* Sidebar tabs — Favorites (starred) and Master (admin) only.
+        {/* Sidebar tabs — Favorites (starred) and Watchlist (research list).
             Big tap targets so they are easy to hit on mobile. */}
         {watchlistExpanded && (
           <div className="px-2 py-1.5 border-b border-border-subtle shrink-0 flex items-center gap-1.5">
             <button
               onClick={() => setWlTab("fav")}
               className={`flex-1 text-[11px] font-semibold px-3 py-1.5 rounded-md border transition-colors ${
-                !masterView
+                !watchView
                   ? "bg-accent/15 text-accent border-accent/40"
                   : "bg-surface-2 text-text-muted border-border-subtle hover:bg-surface-3"
               }`}
@@ -2081,19 +2089,17 @@ export default function TradingPageV2() {
             >
               Favorites <span className="opacity-70 font-normal">{focusSymbols.size}</span>
             </button>
-            {isAdmin && (
-              <button
-                onClick={() => setWlTab("master")}
-                className={`flex-1 text-[11px] font-semibold px-3 py-1.5 rounded-md border transition-colors ${
-                  masterView
-                    ? "bg-accent/15 text-accent border-accent/40"
-                    : "bg-surface-2 text-text-muted border-border-subtle hover:bg-surface-3"
-                }`}
-                title="Master watchlist — the curated platform universe"
-              >
-                Master <span className="opacity-70 font-normal">{masterData?.count ?? 0}</span>
-              </button>
-            )}
+            <button
+              onClick={() => setWlTab("watch")}
+              className={`flex-1 text-[11px] font-semibold px-3 py-1.5 rounded-md border transition-colors ${
+                watchView
+                  ? "bg-accent/15 text-accent border-accent/40"
+                  : "bg-surface-2 text-text-muted border-border-subtle hover:bg-surface-3"
+              }`}
+              title="Your research watchlist — add any ticker you're researching"
+            >
+              Watchlist <span className="opacity-70 font-normal">{watchCount}</span>
+            </button>
           </div>
         )}
 
@@ -2147,7 +2153,7 @@ export default function TradingPageV2() {
                     ) : (
                       <Plus className="h-3 w-3" />
                     )}
-                    Add <span className="font-bold">{searchUpper}</span> to watchlist
+                    Add <span className="font-bold">{searchUpper}</span> to {watchView ? "watchlist" : "favorites"}
                   </button>
                 )}
               </div>
@@ -2170,12 +2176,14 @@ export default function TradingPageV2() {
               </button>
             </div>
           )}
-          {/* Collapsed icon-rail → flat rows. Expanded → grouped by sector with
-              collapsible headers (the mock's "groups mirror your watchlist sectors"). */}
-          {(masterView && isAdmin)
-            ? renderMasterList()
-            : !watchlistExpanded
-            ? filteredSignals?.map(renderWlRow)
+          {/* Collapsed icon-rail → flat rows of the active tab. Expanded →
+              Favorites grouped by sector with collapsible headers (the
+              mock's "groups mirror your watchlist sectors"); Watchlist is
+              one flat research list. */}
+          {!watchlistExpanded
+            ? (watchView ? watchRows : filteredSignals ?? []).map(renderWlRow)
+            : watchView
+            ? watchRows.map(renderWlRow)
             : groupedSignals.map(([groupName, rows]) => {
                 const isCollapsed = collapsedGroups.has(groupName);
                 return (
@@ -2198,12 +2206,17 @@ export default function TradingPageV2() {
                   </div>
                 );
               })}
-          {!masterView && !isLoading && (filteredSignals?.length ?? 0) === 0 && (
+          {!isLoading && (watchView ? watchRows.length === 0 : (filteredSignals?.length ?? 0) === 0) && (
             <div className="p-3 text-center text-[10px] leading-snug text-text-faint">
               {searchFilter ? (
                 <>
                   No match for &ldquo;{searchFilter}&rdquo; in this list.<br />
                   Any stock can be opened from the search above — no need to add it.
+                </>
+              ) : watchView ? (
+                <>
+                  Your watchlist is empty.<br />
+                  Search any ticker above and add it here — this list is for names you&rsquo;re researching.
                 </>
               ) : (
                 <>
@@ -2218,7 +2231,7 @@ export default function TradingPageV2() {
         {watchlistExpanded && (
           <div className="px-2 py-1.5 border-t border-border-subtle shrink-0 flex items-center justify-between">
             <span className="text-[9px] text-text-faint">
-              {masterView ? (masterData?.count ?? 0) : focusSymbols.size} symbols
+              {watchView ? watchCount : focusSymbols.size} symbols
             </span>
             {isFetching && <Loader2 className="h-2.5 w-2.5 animate-spin text-text-faint" />}
           </div>

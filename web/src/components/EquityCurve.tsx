@@ -1,9 +1,21 @@
 /** Shared equity curve chart using lightweight-charts LineSeries. */
 
 import { useEffect, useRef } from "react";
-import { createChart, LineSeries, ColorType } from "lightweight-charts";
+import { createChart, LineSeries } from "lightweight-charts";
 import type { IChartApi } from "lightweight-charts";
 import type { EquityPoint } from "../types";
+import { chartThemeOptions, watchChartTheme, type ChartDarkPalette } from "../lib/chartTheme";
+
+// Transparent background in both themes (the card surface shows through);
+// only the grid/text need theme colors — the grid used to be white-alpha,
+// which vanished on a light background.
+const EQUITY_DARK: ChartDarkPalette = {
+  background: "transparent",
+  textColor: "#64748b",
+  gridColor: "rgba(255,255,255,0.03)",
+  borderColor: "transparent",
+};
+const EQUITY_THEME_OPTS = { transparentBg: true, scales: false } as const;
 
 interface Props {
   data: EquityPoint[];
@@ -18,15 +30,10 @@ export default function EquityCurve({ data, height = 200, lineColor = "#22c55e" 
   useEffect(() => {
     if (!containerRef.current) return;
 
+    const themeOpts = chartThemeOptions(EQUITY_DARK, EQUITY_THEME_OPTS);
     const chart = createChart(containerRef.current, {
-      layout: {
-        background: { type: ColorType.Solid, color: "transparent" },
-        textColor: "#64748b",
-      },
-      grid: {
-        vertLines: { color: "rgba(255,255,255,0.03)" },
-        horzLines: { color: "rgba(255,255,255,0.03)" },
-      },
+      layout: themeOpts.layout,
+      grid: themeOpts.grid,
       width: containerRef.current.clientWidth,
       height,
       rightPriceScale: { borderColor: "transparent" },
@@ -34,6 +41,7 @@ export default function EquityCurve({ data, height = 200, lineColor = "#22c55e" 
     });
 
     chartRef.current = chart;
+    const unwatchTheme = watchChartTheme(chart, EQUITY_DARK, EQUITY_THEME_OPTS);
 
     const handleResize = () => {
       if (containerRef.current) {
@@ -43,6 +51,7 @@ export default function EquityCurve({ data, height = 200, lineColor = "#22c55e" 
     window.addEventListener("resize", handleResize);
 
     return () => {
+      unwatchTheme();
       window.removeEventListener("resize", handleResize);
       chart.remove();
     };
