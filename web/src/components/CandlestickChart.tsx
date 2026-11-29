@@ -427,7 +427,8 @@ function CandlestickChartInner({
     // they'd be wiped) — collect them here during the indicator loop.
     const flatLines: { price: number; color: string; title: string }[] = [];
     // Volume Profile result, computed in the indicator loop and rendered
-    // after the same cleanup (histogram primitive + POC/VAH/VAL lines).
+    // after the same cleanup (histogram primitive + POC/VAH/VAL lines +
+    // HVN/LVN node lines).
     let vpProfile: VolumeProfileResult | null = null;
     for (const ind of indicators) {
       // Fair Value Bands — 20-period SMA basis ± 2σ. Mirrors the weekly Fair Value Swing pine: on the
@@ -588,15 +589,24 @@ function CandlestickChartInner({
     // (toggle off, or an intraday timeframe) clears the histogram.
     vpPrimitiveRef.current?.setProfile(vpProfile);
     if (vpProfile) {
-      const vpLineSpecs: { price: number; color: string; title: string; width: number }[] = [
-        { price: vpProfile.vah, color: "#2962ff", title: "VAH", width: 1 },
-        { price: vpProfile.poc, color: "#f59e0b", title: "POC", width: 2 },
-        { price: vpProfile.val, color: "#2962ff", title: "VAL", width: 1 },
+      const vpLineSpecs: { price: number; color: string; title: string; width: number; style: LineStyle }[] = [
+        { price: vpProfile.vah, color: "#2962ff", title: "VAH", width: 1, style: LineStyle.Solid },
+        { price: vpProfile.poc, color: "#f59e0b", title: "POC", width: 2, style: LineStyle.Solid },
+        { price: vpProfile.val, color: "#2962ff", title: "VAL", width: 1, style: LineStyle.Solid },
+        // HVN / LVN nodes — thin dashed lines at the row-center price,
+        // tagged on the axis like the POC/VAH/VAL chips. HVN violet to
+        // match its saturated histogram row, LVN muted slate.
+        ...vpProfile.hvns.map((n) => ({
+          price: n.price, color: "#a855f7", title: "HVN", width: 1, style: LineStyle.Dashed,
+        })),
+        ...vpProfile.lvns.map((n) => ({
+          price: n.price, color: "#64748b", title: "LVN", width: 1, style: LineStyle.Dashed,
+        })),
       ];
       for (const vl of vpLineSpecs) {
         const line = seriesRef.current!.createPriceLine({
           price: vl.price, color: vl.color, lineWidth: vl.width as any,
-          lineStyle: LineStyle.Solid, axisLabelVisible: true, title: vl.title,
+          lineStyle: vl.style, axisLabelVisible: true, title: vl.title,
         });
         priceLinesRef.current.push(line);
       }
