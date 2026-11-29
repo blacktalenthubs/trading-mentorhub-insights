@@ -7,7 +7,7 @@ import json
 from functools import partial
 from typing import List
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
@@ -1065,6 +1065,82 @@ async def long_term_finders(
     except Exception:
         body = {"finders": [], "etfs": []}
     return {"as_of": rep["session_date"], **body}
+
+
+# ── Fundamental Scans — weekly Top 5 per classic screen (Graham value / Buffett
+#    quality / O'Neil growth). Editions live in market_reports(kind='fundamental_scans'),
+#    one row per week, session_date = the week_of (the Friday the edition is keyed to).
+#    Body JSON: {"week_of": "YYYY-MM-DD", "scans": {"value": {"picks": [...]},
+#    "quality": {"picks": [...]}, "growth": {"picks": [...]}}} where a pick is
+#    {symbol, name, price, cap, ratios: [{label, value}], note, chart}. Written by
+#    Victor's local research process via POST /fundamental-scans/publish below. ──
+
+@router.get("/fundamental-scans")
+async def fundamental_scans(
+    db: AsyncSession = Depends(get_db_dep),
+    user: User = Depends(get_current_user),
+):
+    """All weekly Fundamental Scan editions, newest week first (max 26). Fails soft
+    to an empty list so the Today page never 500s on a missing table/row."""
+    from sqlalchemy import text
+    try:
+        rows = (await db.execute(text(
+            "SELECT session_date, body, created_at FROM market_reports "
+            "WHERE kind = 'fundamental_scans' ORDER BY session_date DESC LIMIT 26"
+        ))).all()
+    except Exception:
+        return {"editions": []}
+    editions = []
+    for r in rows:
+        try:
+            body = json.loads(r.body) if isinstance(r.body, str) else r.body
+        except Exception:
+            continue
+        if not isinstance(body, dict):
+            continue
+        editions.append({
+            "week_of": body.get("week_of") or r.session_date,
+            "scans": body.get("scans") or {},
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        })
+    return {"editions": editions}
+
+
+class FundamentalEdition(BaseModel):
+    week_of: str   # YYYY-MM-DD — the Friday the edition is keyed to
+    scans: dict    # {"value": {"picks": [...]}, "quality": {...}, "growth": {...}}
+
+
+@router.post("/fundamental-scans/publish")
+async def publish_fundamental_scans(
+    payload: FundamentalEdition,
+    db: AsyncSession = Depends(get_db_dep),
+    x_rumi_secret: str | None = Header(default=None),
+):
+    """Write one weekly Fundamental Scans edition (upsert on kind + week_of, so
+    re-publishing a week replaces it). Auth = the Rumi shared secret — the
+    X-Rumi-Secret header against RUMI_INGEST_SECRET, the same trust path as
+    POST /rumi/signals: the writer is Victor's local research process, which
+    holds the secret but no admin session. 503 when the env var is unset."""
+    import hmac as _hmac
+    import os as _os
+    import re as _re
+    from sqlalchemy import text
+    secret = _os.environ.get("RUMI_INGEST_SECRET", "")
+    if not secret:
+        raise HTTPException(status_code=503, detail="rumi ingest not configured")
+    if not x_rumi_secret or not _hmac.compare_digest(x_rumi_secret, secret):
+        raise HTTPException(status_code=401, detail="bad rumi secret")
+    if not _re.fullmatch(r"\d{4}-\d{2}-\d{2}", payload.week_of or ""):
+        raise HTTPException(status_code=422, detail="week_of must be YYYY-MM-DD")
+    body = json.dumps({"week_of": payload.week_of, "scans": payload.scans})
+    await db.execute(text(
+        "INSERT INTO market_reports (kind, session_date, body, created_at) "
+        "VALUES ('fundamental_scans', :d, :b, NOW()) "
+        "ON CONFLICT (kind, session_date) DO UPDATE SET body = EXCLUDED.body, created_at = NOW()"),
+        {"d": payload.week_of, "b": body})
+    await db.commit()
+    return {"ok": True, "kind": "fundamental_scans", "week_of": payload.week_of}
 
 
 class ReportPublish(BaseModel):
