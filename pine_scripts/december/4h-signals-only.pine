@@ -1,5 +1,5 @@
 //@version=6
-// 4h-signals-only v2026.11.27.4 — version is in the indicator title too: if the chart legend
+// 4h-signals-only v2026.11.29.1 — version is in the indicator title too: if the chart legend
 // v2026.11.22.23: the v.22 event-log arrow redraw was reverted at Victor's call — in live use it dropped the line tags and never cleared past-frame arrows. This build is the v.21 behaviour (tags + flip-time arrows), version bumped.
 // v2026.11.22.24: line tags one font size smaller (size.tiny) — frame, STOP and RANGE tags; arrows unchanged.
 // v2026.11.22.25: indicator renamed to 4h-signals-only at Victor's ask; the version stays in the title so the legend check still works.
@@ -37,6 +37,16 @@
 // v2026.11.27.4: HUD gains a 10Y row UNDER the gap row — the LIVE TVC:US10Y daily yield, its
 //   day change in bp, and a plain zone word (under 4 loose, 4-5 normal, over 5 tight). The
 //   market's price of money as a context read, like the VIX and sentiment rows. Label only.
+// v2026.11.29.1: 4H LOCKED TO REGULAR SESSION (Victor, 2026-11-29). Every 4H fetch — prior
+//   candle, forming candle, offsets 2-9, 2nd candle, swing pivots — now reads the
+//   REGULAR-SESSION ticker (the same rthTkr as PDH / PDL) instead of the chart ticker, so the
+//   frame is built ONLY from regular-session candles even on a 24h / extended-hours chart:
+//   put the chart on 24h and the overnight tape trades against regular-session levels.
+//   Overnight the frame simply holds the last RTH candle's levels (no new RTH candle forms).
+//   The 10m crossing feed stays on the chart ticker, so overnight 10m closes still step the
+//   machines and fire alerts against the RTH levels; an overnight alert's stop is read off
+//   the last RTH candle's far extreme (the frozen forming values). PDH / PDL / gap were
+//   already regular-session; PWH / PWL and the HUD context rows are unchanged.
 // does not show this exact version, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
 // PRIOR 4H LINES — the rolling prior-candle frame: the HIGH, LOW and OPEN of
@@ -107,10 +117,11 @@
 //     removed just because the trade case flips or fades
 //     (v2026.11.22.18); only the frame roll clears it otherwise.
 //   • Tags carry the price, so the level can be checked at a glance.
-//   • The 4H values are the chart's own 4H series (extended hours included —
-//     the 24h grid), read settled [1] so the lines never repaint mid-candle.
+//   • The 4H values are the REGULAR-SESSION 4H series (v2026.11.29.1 lock —
+//     regular-session candles only, even on a 24h chart), read settled [1]
+//     so the lines never repaint mid-candle.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-signals-only · v2026.11.27.4", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 50)
+indicator("4h-signals-only · v2026.11.29.1", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 50)
 
 extend_h = input.int(4, "Extend lines past the candle close (hours)", minval = 0, maxval = 24, tooltip = "How far the lines reach past the current 4H candle's close, so the tags stay readable.")
 showConf = input.bool(true, "Tag confluence with PDH / PDL / PWH / PWL", tooltip = "When a prior-4H line sits within 0.1% of the prior day's or prior week's high/low, the tag names it.")
@@ -240,10 +251,14 @@ f_okStop(float entryP, float stopP) => not na(entryP) and not na(stopP) and entr
 // forming candle's close time — settled [1] + lookahead, the same idiom as
 // 4h-prior-rails and day-signals.
 tid = syminfo.tickerid
-[pH, pL, pO, pC, tPriorOpen, tClose] = request.security(tid, "240", [high[1], low[1], open[1], close[1], time[1], time_close], lookahead = barmerge.lookahead_on)
+// REGULAR-SESSION ticker — the same one PDH / PDL use below. The 4H lock
+// (v2026.11.29.1): every 4H fetch reads THIS ticker, so the candles are
+// regular-session candles no matter what session the chart itself shows.
+rthTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
+[pH, pL, pO, pC, tPriorOpen, tClose] = request.security(rthTkr, "240", [high[1], low[1], open[1], close[1], time[1], time_close], lookahead = barmerge.lookahead_on)
 // The FORMING 4H candle's live values (for the manipulation-wick STOP
 // line) — read unshifted with lookahead_on; only used on the last bar.
-[fH, fL, fC, tFormOpen] = request.security(tid, "240", [high, low, close, time], lookahead = barmerge.lookahead_on)
+[fH, fL, fC, tFormOpen] = request.security(rthTkr, "240", [high, low, close, time], lookahead = barmerge.lookahead_on)
 // The last COMPLETED 10-minute bar (for the lost → reclaim arrows) —
 // judged on 10m closes on any chart timeframe. No bar time is
 // fetched with it: in live testing the security-fetched time[1]
@@ -254,11 +269,11 @@ tid = syminfo.tickerid
 [c10, l10, h10] = request.security(tid, "10", [close[1], low[1], high[1]], lookahead = barmerge.lookahead_on)
 
 // Older completed 4H candles (offsets 2–9) for the RANGE walk below.
-[h2, h3, h4, h5, h6, h7, h8, h9] = request.security(tid, "240", [high[2], high[3], high[4], high[5], high[6], high[7], high[8], high[9]], lookahead = barmerge.lookahead_on)
-[l2, l3, l4, l5, l6, l7, l8, l9] = request.security(tid, "240", [low[2], low[3], low[4], low[5], low[6], low[7], low[8], low[9]], lookahead = barmerge.lookahead_on)
-[t2, t3, t4, t5, t6, t7, t8, t9] = request.security(tid, "240", [time[2], time[3], time[4], time[5], time[6], time[7], time[8], time[9]], lookahead = barmerge.lookahead_on)
+[h2, h3, h4, h5, h6, h7, h8, h9] = request.security(rthTkr, "240", [high[2], high[3], high[4], high[5], high[6], high[7], high[8], high[9]], lookahead = barmerge.lookahead_on)
+[l2, l3, l4, l5, l6, l7, l8, l9] = request.security(rthTkr, "240", [low[2], low[3], low[4], low[5], low[6], low[7], low[8], low[9]], lookahead = barmerge.lookahead_on)
+[t2, t3, t4, t5, t6, t7, t8, t9] = request.security(rthTkr, "240", [time[2], time[3], time[4], time[5], time[6], time[7], time[8], time[9]], lookahead = barmerge.lookahead_on)
 // 2nd prior 4H candle's OPEN / CLOSE (its HIGH = h2, LOW = l2, open time = t2 come from the arrays above).
-[o2, c2] = request.security(tid, "240", [open[2], close[2]], lookahead = barmerge.lookahead_on)
+[o2, c2] = request.security(rthTkr, "240", [open[2], close[2]], lookahead = barmerge.lookahead_on)
 
 // ── RANGE — the unbroken mother candle ────────────────────────────
 // Walk back from the prior candle: an older candle that fully
@@ -299,7 +314,6 @@ if showRange and not na(pH) and not na(pL)
 //   • during RTH:  prior completed RTH day (locked [1], no repaint)
 //   • once closed: today's just-closed RTH day, held through the overnight + pre-market, then
 //                  seamlessly becomes "prior" when the next RTH day opens.
-rthTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
 [pdH1, pdL1]             = request.security(rthTkr, "D", [high[1], low[1]],       lookahead = barmerge.lookahead_on)
 [pdH0, pdL0, rthCloseT]  = request.security(rthTkr, "D", [high, low, time_close], lookahead = barmerge.lookahead_on)
 rthClosed = not na(rthCloseT) and time >= rthCloseT
@@ -361,7 +375,7 @@ color  y10Bg     = y10Zone == "tight" ? color.new(#FB8C00, 35) : y10Zone == "loo
 // Most recent CONFIRMED 4H swing high / low (pivots), held forward — the structural base. Computed
 // on the 4H series; NO lookahead (a pivot confirms swLen bars after its peak — the honest, no-repaint
 // value). na except on the bar a pivot confirms, so the last non-na is held in swHi / swLo.
-[ph4, pl4] = request.security(tid, "240", [ta.pivothigh(high, swLen, swLen), ta.pivotlow(low, swLen, swLen)], lookahead = barmerge.lookahead_off)
+[ph4, pl4] = request.security(rthTkr, "240", [ta.pivothigh(high, swLen, swLen), ta.pivotlow(low, swLen, swLen)], lookahead = barmerge.lookahead_off)
 var float swHi = na
 var float swLo = na
 if not na(ph4)
