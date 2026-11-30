@@ -1,5 +1,5 @@
 //@version=6
-// 4h-signals-only v2026.11.29.1 — version is in the indicator title too: if the chart legend
+// 4h-signals-only v2026.11.29.2 — version is in the indicator title too: if the chart legend
 // v2026.11.22.23: the v.22 event-log arrow redraw was reverted at Victor's call — in live use it dropped the line tags and never cleared past-frame arrows. This build is the v.21 behaviour (tags + flip-time arrows), version bumped.
 // v2026.11.22.24: line tags one font size smaller (size.tiny) — frame, STOP and RANGE tags; arrows unchanged.
 // v2026.11.22.25: indicator renamed to 4h-signals-only at Victor's ask; the version stays in the title so the legend check still works.
@@ -47,6 +47,12 @@
 //   machines and fire alerts against the RTH levels; an overnight alert's stop is read off
 //   the last RTH candle's far extreme (the frozen forming values). PDH / PDL / gap were
 //   already regular-session; PWH / PWL and the HUD context rows are unchanged.
+// v2026.11.29.2: LINES EXTEND TO THE LIVE PRICE AREA (Victor, 2026-11-29, first live look at
+//   the lock on a Sunday-evening 24h chart): with the 4H series RTH-locked, tClose freezes at
+//   the RTH close (Fri 16:00 ET), so the drawn segments ended there and the tags sat behind
+//   the overnight bars. tEnd now runs from whichever is later — the RTH candle's close or the
+//   chart's current bar close — plus the extend hours, so every line, tag and the gap zone
+//   reach the price area the trader is actually looking at, in and out of the session.
 // does not show this exact version, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
 // PRIOR 4H LINES — the rolling prior-candle frame: the HIGH, LOW and OPEN of
@@ -121,7 +127,7 @@
 //     regular-session candles only, even on a 24h chart), read settled [1]
 //     so the lines never repaint mid-candle.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-signals-only · v2026.11.29.1", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 50)
+indicator("4h-signals-only · v2026.11.29.2", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500, max_boxes_count = 50)
 
 extend_h = input.int(4, "Extend lines past the candle close (hours)", minval = 0, maxval = 24, tooltip = "How far the lines reach past the current 4H candle's close, so the tags stay readable.")
 showConf = input.bool(true, "Tag confluence with PDH / PDL / PWH / PWL", tooltip = "When a prior-4H line sits within 0.1% of the prior day's or prior week's high/low, the tag names it.")
@@ -454,7 +460,10 @@ if barstate.islast and not na(pH) and not na(pL) and not na(pO) and not na(pC) a
         for i = 0 to array.size(_bx) - 1
             box.delete(array.get(_bx, i))
         array.clear(_bx)
-    int tEnd = tClose + extend_h * 3600 * 1000
+    // Lines reach the LIVE price area: with the RTH lock the candle's own close time
+    // freezes at 16:00 ET, so extend from the later of that close and the chart's
+    // current bar close (v2026.11.29.2).
+    int tEnd = math.max(tClose, time_close) + extend_h * 3600 * 1000
     // Draw HIGH / LOW / OPEN / CLOSE, merging any whose values
     // coincide (within confPct of the group's first price) into ONE
     // line tagged with every name it carries, in HIGH, LOW, OPEN,
