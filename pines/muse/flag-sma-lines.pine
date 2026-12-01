@@ -1,0 +1,141 @@
+// Flag SMA Lines — v2026.11.30.1
+// Standalone flat-SMA lines, cloned from the flat-SMA engine inside
+// tba-signals-flat-sma.pine: the 5 / 10 / 20 / 50 / 100 / 200 SMAs drawn as FLAT
+// HORIZONTAL lines at their locked value (the last completed bar on the lock
+// timeframe), extended across the chart, with a right-side value tag.
+// Lock them to the Daily or the Weekly: set "Lock timeframe" to D or W.
+// Uncheck the lock and the lines follow the chart timeframe instead.
+//@version=5
+indicator("Flag SMA Lines v2026.11.30.1", overlay=true, max_bars_back=500, max_lines_count=20, max_labels_count=20)
+
+// ── Lock ──
+gLk = "Lock"
+emaLock = input.bool(true, "Lock SMAs to a timeframe (UNCHECK = follow chart / unlock)", group=gLk)
+emaTf   = input.timeframe("D", "…lock timeframe — D = daily, W = weekly", group=gLk)
+
+// ── SMAs 5 / 10 / 20 / 50 / 100 / 200 ──
+gS = "SMAs (5 / 10 / 20 / 50 / 100 / 200)"
+showS5   = input.bool(true, "5 SMA",   inline="s",  group=gS)
+showS10  = input.bool(true, "10 SMA",  inline="s",  group=gS)
+showS20  = input.bool(true, "20 SMA",  inline="s",  group=gS)
+showS50  = input.bool(true, "50 SMA",  inline="s2", group=gS)
+showS100 = input.bool(true, "100 SMA", inline="s2", group=gS)
+showS200 = input.bool(true, "200 SMA", inline="s2", group=gS)
+colS5    = input.color(#00BCD4,  "5",   inline="sc", group=gS)   // cyan
+colS10   = input.color(#FF9800,  "10",  inline="sc", group=gS)   // orange
+colS20   = input.color(#9C27B0,  "20",  inline="sc", group=gS)   // purple (his 20)
+colS50   = input.color(#FFEB3B,  "50",  inline="sc", group=gS)   // yellow (his 50)
+colS100  = input.color(#808080,  "100", inline="sc", group=gS)   // gray
+colS200  = input.color(#FF0000,  "200", inline="sc", group=gS)   // red (his 200)
+
+// ── Flat line drawing (same inputs as the regular flat SMA) ──
+gFlat      = "Flat SMA lines"
+flatLen    = input.int(120, "Line length (bars back)", minval = 10, maxval = 500, group = gFlat)
+flatFull   = input.bool(true, "Extend across the whole chart", group = gFlat, tooltip = "ON = each line runs edge-to-edge; OFF = only the fixed bars-back length.")
+flatTag    = input.bool(true, "Show value tags", group = gFlat, tooltip = "The right-side SMA name + value label. Uncheck to keep just the lines.")
+flatTagOff = input.int(16, "Tag column offset (bars right)", minval = 0, maxval = 120, group = gFlat, tooltip = "Push the SMA value tags into their own column to the right, so they don't stack on the price axis.")
+flatTagGap = input.float(0.35, "De-overlap tags within (%)", minval = 0.0, maxval = 2.0, step = 0.05, group = gFlat, tooltip = "When two SMA tags sit closer than this % of price, nudge them apart vertically so both read. The LINE stays on its true value.") / 100.0
+confPct    = input.float(0.5, "Confluence: merge tags within (%)", minval = 0.0, maxval = 2.0, step = 0.05, group = gFlat, tooltip = "Flat lines whose values sit within this % of each other are a CONFLUENCE: they share ONE combined tag naming all of them (e.g. 'SMA 20 + SMA 50  344.92-346.88') instead of tags covering each other. Membership is measured from the cluster's lowest line. 0 = never merge; tags then only nudge apart.") / 100.0
+proxPct    = input.float(5.0, "Proximity: show lines within (%) of price", minval = 0.0, maxval = 50.0, step = 0.5, group = gFlat, tooltip = "Flat lines farther than this % from the current price are NOT drawn — a far-away line (e.g. the 200 SMA in a strong uptrend) otherwise stretches the chart's price scale and compresses the candles. A hidden line returns on its own when price moves back within range. 0 = show every line.") / 100.0
+slopeN     = input.int(3, "Slope lookback (bars, on lock TF)", minval=1, maxval=50, group=gFlat, tooltip="The rising/falling arrow on each SMA tag compares the SMA now vs this many bars ago on the locked timeframe.")
+
+// Locked SMA fetch — settled [1] + lookahead_on = the last COMPLETED bar on the
+// lock timeframe, non-repainting, same value on any chart TF.
+f_sma(simple int len) =>
+    emaLock ? request.security(syminfo.tickerid, emaTf, ta.sma(close, len)[1], lookahead=barmerge.lookahead_on) : ta.sma(close, len)
+f_smaSlope(simple int len) =>
+    emaLock ? request.security(syminfo.tickerid, emaTf, ta.sma(close, len)[1] - ta.sma(close, len)[1 + slopeN], lookahead=barmerge.lookahead_on) : (ta.sma(close, len) - ta.sma(close, len)[slopeN])
+
+sma5v   = f_sma(5)
+sma10v  = f_sma(10)
+sma20v  = f_sma(20)
+sma50v  = f_sma(50)
+sma100v = f_sma(100)
+sma200v = f_sma(200)
+slp5    = f_smaSlope(5)
+slp10   = f_smaSlope(10)
+slp20   = f_smaSlope(20)
+slp50   = f_smaSlope(50)
+slp100  = f_smaSlope(100)
+slp200  = f_smaSlope(200)
+
+// Proximity gate for the flat lines: drawn (and tagged) only when within proxPct of price.
+f_near(float v) => proxPct <= 0 or (close > 0 and not na(v) and math.abs(v / close - 1) <= proxPct)
+f_txtcol(color c) => (color.r(c) * 0.299 + color.g(c) * 0.587 + color.b(c) * 0.114) > 150 ? color.black : color.white
+
+var line[]  _smaLn = array.new_line()
+var label[] _smaLb = array.new_label()
+if barstate.islast
+    if array.size(_smaLn) > 0
+        for _i = 0 to array.size(_smaLn) - 1
+            line.delete(array.get(_smaLn, _i))
+        array.clear(_smaLn)
+    if array.size(_smaLb) > 0
+        for _i = 0 to array.size(_smaLb) - 1
+            label.delete(array.get(_smaLb, _i))
+        array.clear(_smaLb)
+    _sv = array.from(sma5v, sma10v, sma20v, sma50v, sma100v, sma200v)
+    _ss = array.from(showS5, showS10, showS20, showS50, showS100, showS200)
+    _sc = array.from(colS5, colS10, colS20, colS50, colS100, colS200)
+    _sn = array.from("SMA 5", "SMA 10", "SMA 20", "SMA 50", "SMA 100", "SMA 200")
+    _sl = array.from(slp5, slp10, slp20, slp50, slp100, slp200)   // slope sign → ▲ rising / ▼ falling
+    _xL = bar_index - flatLen
+    _xR = bar_index + 6
+    _x2 = flatTag ? _xR + flatTagOff : _xR   // reach the tag column so the line connects to its label
+    // 1) lines — always on their TRUE value
+    for _i = 0 to 5
+        _v = array.get(_sv, _i)
+        if array.get(_ss, _i) and not na(_v) and f_near(_v)
+            _c   = color.new(array.get(_sc, _i), 0)
+            _sty = _i == 5 ? line.style_dotted : line.style_solid   // 200 dotted, like the regular flat SMA
+            array.push(_smaLn, line.new(_xL, _v, _x2, _v, color = _c, width = 3, style = _sty, extend = flatFull ? extend.left : extend.none))
+    // 2) value tags — in their OWN column to the right. CONFLUENCE: lines whose values sit
+    //    within confPct of the cluster's lowest line share ONE combined tag naming all of
+    //    them (value shown as the cluster's low-high range, tag anchored at the cluster's
+    //    centre) instead of tags covering each other. Single lines keep the classic tag
+    //    (SMA name + slope arrow + value). Lines always stay on their TRUE value; distinct
+    //    tags nudge apart vertically by flatTagGap so they never stack.
+    if flatTag
+        _tv = array.new_float()
+        _tn = array.new_string()
+        _tc = array.new_color()
+        _ta = array.new_string()   // slope arrow
+        for _i = 0 to 5
+            _v = array.get(_sv, _i)
+            if array.get(_ss, _i) and not na(_v) and f_near(_v)
+                _slv = array.get(_sl, _i)
+                array.push(_tv, _v)
+                array.push(_tn, array.get(_sn, _i))
+                array.push(_tc, array.get(_sc, _i))
+                array.push(_ta, na(_slv) or _slv == 0 ? " →" : _slv > 0 ? " ▲" : " ▼")
+        if array.size(_tv) > 0
+            _ord  = array.sort_indices(_tv, order.ascending)
+            _tagX = _xR + flatTagOff
+            _gap  = close * flatTagGap
+            float _lastY = na
+            int _k = 0
+            while _k < array.size(_ord)
+                _p0   = array.get(_ord, _k)
+                _base = array.get(_tv, _p0)
+                _hi   = _base
+                _txt  = array.get(_tn, _p0)
+                _col  = array.get(_tc, _p0)
+                _arrT = array.get(_ta, _p0)
+                int _m = _k + 1
+                while _m < array.size(_ord)
+                    _pm = array.get(_ord, _m)
+                    _vm = array.get(_tv, _pm)
+                    if confPct > 0 and _base > 0 and math.abs(_vm / _base - 1) <= confPct
+                        _txt  := _txt + " + " + array.get(_tn, _pm)
+                        _hi   := _vm
+                        _arrT := ""
+                        _m    += 1
+                    else
+                        break
+                _valTxt = _hi > _base ? str.tostring(_base, format.mintick) + "-" + str.tostring(_hi, format.mintick) : str.tostring(_base, format.mintick)
+                _ly = _hi > _base ? (_base + _hi) / 2 : _base   // a merged tag sits at its cluster's CENTRE, so every member line is near its tag
+                if flatTagGap > 0 and not na(_lastY) and _ly < _lastY + _gap
+                    _ly := _lastY + _gap
+                _lastY := _ly
+                array.push(_smaLb, label.new(_tagX, _ly, _txt + _arrT + "  " + _valTxt, style = label.style_label_left, color = color.new(_col, 0), textcolor = f_txtcol(_col), size = size.small))
+                _k := _m
