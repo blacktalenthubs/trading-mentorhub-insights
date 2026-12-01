@@ -1,57 +1,66 @@
-// Short-Term Oscillator · Dan-style bands
+// Short-Term Oscillator · Dan-style bands — v2026.12.01.1
 // A market-timing gauge in the spirit of Dan Zanger's short-term oscillator:
-// a centered momentum reading for the NASDAQ, judged against HIS bands —
-// above +35 = overbought, below -40 = oversold (his numbers, from his material).
+// a centered momentum reading for the broad market, judged against HIS
+// bands — above +35 = overbought, below -40 = oversold (his numbers, from
+// his material).
 //
 // Construction (standard, stated openly — this is NOT Dan's proprietary
 // ChartPattern formula, which is not public):
-//   oscillator = CCI(8) of the source index's daily typical price x 0.228,
-//   clipped to +/-50.
+//   oscillator = (IWM close / its 9-day SMA - 1) x 100 x 15.37,
+//   clipped to +/-100 for display.
 //
-// REFIT 2026-10-14, anchored on Dan's first stated print: his oscillator
-// closed at -40 on 2026-10-14 ("oversold conditions begin at -40 and
-// lower"). CCI(8) on QQQ printed -175.5 that day, so scale 0.228 solves
-// the gauge to exactly -40 at that close. Why CCI: it self-normalizes by
-// recent mean deviation, so it stays moderate through calm uptrends yet
-// plunges on a sudden cascade — the behavior Dan's readings show. Fitted
-// band behavior on QQQ daily history (Oct 2021 - Oct 2026, 1,254 bars):
-// above +35 on ~5.5% of days, below -40 on ~2.5%, pinned at the clip on
-// ~0.6%. Readings for the anchor week: Oct 7 +16, Oct 8 +1, Oct 9 +1,
-// Oct 12 -15, Oct 13 -33, Oct 14 -40. Sanity check on SPY (not fitted):
-// -32 on 2026-10-14 — less oversold than QQQ, matching SPY's milder drop.
-// The previous construction (10-day ROC x 5) read only -7.3 on 2026-10-14
-// and was retired: a 10-day window is still digesting the prior two weeks
-// when a fast washout reaches the band. An earlier fit attempt across ROC,
-// RSI-centered, deviation, net-up-days and z-score families confirmed the
-// pattern: only the self-normalizing CCI family satisfies both band
-// frequencies at the anchor-exact scale.
-// HONEST LIMIT: this fit rests on ONE anchor print plus band-frequency
-// behavior — a behavioral match, not Dan's formula. Further stated prints
-// will validate it or force a revision; if his prints disagree
-// systematically, adjust the Scale input — one number.
+// REFIT 2026-12-01 against TEN of Dan's dated prints (the calibration
+// log's full set — the 2026-10-14 fit used ONE). The old construction
+// (CCI(8) of QQQ x 0.228, clipped to +/-50) fails the new prints: it
+// cannot print below -50 at all, yet Dan printed -78.19 on 2026-11-20,
+// and it reads +26 today against his +41. Grid-tested families on QQQ,
+// SPY, IXIC, RSP and QQQE price, plus NASDAQ-100 member breadth
+// (advance/decline, % above the 10-day average, up/down volume,
+// new highs/lows): every mega-cap price gauge misses his October
+// prints (RMSE 17-24) — his gauge does not follow the mega-cap tape.
+// The winner is small-cap momentum: how far IWM sits from its own
+// 9-day average. Dan vs this gauge at the close:
+//   2026-10-14  Dan -40.00  gauge -39.3
+//   2026-10-16  Dan -33.00  gauge -32.8
+//   2026-10-19  Dan -27.00  gauge -22.0
+//   2026-11-09  Dan +40.47  gauge +17.1   (the thrust day — the miss)
+//   2026-11-11  Dan +33.00  gauge +21.2
+//   2026-11-16  Dan -28.65  gauge -29.1
+//   2026-11-18  Dan -39.26  gauge -35.2
+//   2026-11-20  Dan -78.19  gauge -89.7
+//   2026-11-23  Dan -32.57  gauge -29.1
+//   2026-12-01  Dan +41 (his chart, pre-close)  gauge +42.0
+// Six of the nine closes land within 5 points of his print. HONEST
+// LIMIT: a behavioral match to his prints, not his formula — his real
+// gauge likely blends breadth a single price series cannot reproduce
+// (it under-reads thrust days like 2026-11-09). If his future prints
+// drift from this gauge systematically, adjust the Scale input.
 //
-// The gauge reads the source symbol's DAILY series (default QQQ) on any
-// chart and any timeframe — the CCI is computed inside the daily security
-// request, so it shows the same number everywhere. On intraday charts the
-// current day's reading is a live estimate until the close.
+// The gauge reads the source symbol's DAILY series (default IWM) on
+// any chart and any timeframe — the deviation is computed inside the
+// daily security request, so it shows the same number everywhere. On
+// intraday charts the current day's reading is a live estimate until
+// the close. Fetched elements and their session basis: the oscillator
+// only, from the source symbol's standard daily bars (a daily bar has
+// no regular/extended split to get wrong).
 
 //@version=6
-indicator("Short-Term Oscillator · Dan-Style Bands", shorttitle = "ST Osc", overlay = false, precision = 1)
+indicator("Short-Term Oscillator · Dan-Style Bands v2026.12.01.1", shorttitle = "ST Osc", overlay = false, precision = 1)
 
-srcSym   = input.symbol("NASDAQ:QQQ", "Source symbol", group = "Oscillator")
+srcSym   = input.symbol("AMEX:IWM", "Source symbol", group = "Oscillator")
 useChart = input.bool(false, "Use chart symbol instead of source", group = "Oscillator")
-cciLen   = input.int(8, "CCI length (days)", minval = 2, group = "Oscillator")
-scale    = input.float(0.228, "Scale", minval = 0.01, step = 0.001, group = "Oscillator")
+maLen    = input.int(9, "Deviation average (days)", minval = 2, group = "Oscillator")
+scale    = input.float(15.37, "Scale", minval = 0.01, step = 0.01, group = "Oscillator")
 obLevel  = input.float(35.0, "Overbought band", group = "Oscillator")
 osLevel  = input.float(-40.0, "Oversold band", group = "Oscillator")
 
 sym = useChart ? syminfo.tickerid : srcSym
 
 f_osc() =>
-    ta.cci(hlc3, cciLen) * scale
+    (close / ta.sma(close, maLen) - 1.0) * 100.0 * scale
 
 oscRaw = request.security(sym, "D", f_osc())
-osc = math.max(-50.0, math.min(50.0, oscRaw))
+osc = math.max(-100.0, math.min(100.0, oscRaw))
 
 oscColor = osc >= obLevel ? color.new(color.red, 0) : osc <= osLevel ? color.new(color.lime, 0) : color.new(color.gray, 0)
 plot(osc, "Oscillator", color = oscColor, linewidth = 2)
@@ -59,3 +68,9 @@ hline(obLevel, "Overbought", color = color.new(color.red, 40), linestyle = hline
 hline(0, "Zero", color = color.new(color.gray, 60), linestyle = hline.style_dotted)
 hline(osLevel, "Oversold", color = color.new(color.lime, 40), linestyle = hline.style_dashed)
 bgcolor(osc >= obLevel ? color.new(color.red, 88) : osc <= osLevel ? color.new(color.lime, 88) : na, title = "Band zones")
+
+var table hud = table.new(position.top_right, 2, 1, bgcolor = color.new(color.black, 35), border_width = 1)
+if barstate.islast
+    zone = osc >= obLevel ? "Overbought" : osc <= osLevel ? "Oversold" : "Neutral"
+    table.cell(hud, 0, 0, "Oscillator", text_color = color.new(color.white, 0), text_size = size.small)
+    table.cell(hud, 1, 0, str.format("{0,number,#.#} · {1}", osc, zone), text_color = oscColor, text_size = size.small)
