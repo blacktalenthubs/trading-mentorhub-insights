@@ -1,0 +1,211 @@
+// Frame Call/Put — v2026.11.30.1
+// The manipulation frame as chart prints, for a 15m chart. The levels are the
+// prior completed 4H candle's HIGH and LOW (the pair). A CALL prints when price
+// sweeps below the prior 4H low (a wick through it on a completed 15m bar) and
+// a completed 15m bar then closes back above the low — entry at the level
+// itself. The stop is the sweeping candle's wick low: it extends while that
+// 4H candle forms, freezes when the candle completes, and the trade is stopped
+// only when a bar in a LATER 4H candle trades through the frozen wick. PUT is
+// the mirror at the prior 4H high. One print per side per 4H candle. This is
+// the chart twin of the live frame lane (same rules, judged on completed 15m
+// bars instead of the lane's 5m bars, so a print can land a few minutes after
+// the lane's card). No targets — the target doctrine is parked.
+// Historical note: the anchor sampled mid-candle on past bars is the completed
+// candle's wick (the frozen stop that actually governed the trade); live, the
+// anchor in the print is the wick so far and keeps extending until the 4H
+// candle completes. Fire and stop decisions use completed bars only.
+//@version=5
+indicator("Frame Call/Put v2026.11.30.1", shorttitle = "Frame C/P", overlay = true, max_lines_count = 500, max_labels_count = 500, max_bars_back = 500)
+
+// ── Inputs ──
+gA = "Prints"
+showCall = input.bool(true, "CALL prints (sweep of the prior 4H low, reclaim)", group = gA)
+showPut  = input.bool(true, "PUT prints (sweep of the prior 4H high, reclaim)", group = gA)
+gB = "Lines"
+showPair = input.bool(true, "Prior 4H pair lines", group = gB)
+showStop = input.bool(true, "Stop lines (the wick)", group = gB)
+
+c_call = #43A047
+c_put  = #FF0000
+c_stop = #FFEB3B
+f_txtcol(color c) => (color.r(c) * 0.299 + color.g(c) * 0.587 + color.b(c) * 0.114) > 150 ? color.black : color.white
+
+// ── Fetches — the settled idioms from 4h-signals-only ──
+// Prior completed 4H candle's HIGH/LOW and its open time — settled [1] +
+// lookahead_on. The prior candle's open time is the frame key: when it
+// changes, a new frame has begun.
+tid = syminfo.tickerid
+[pH, pL, tPriorOpen] = request.security(tid, "240", [high[1], low[1], time[1]], lookahead = barmerge.lookahead_on)
+// The FORMING 4H candle's live high/low (the wick anchor) and open time —
+// read unshifted with lookahead_on.
+[fH, fL, tFormOpen] = request.security(tid, "240", [high, low, time], lookahead = barmerge.lookahead_on)
+// The last COMPLETED 15m bar — the judging feed. No bar time is fetched with
+// it (a fetched same-TF time came back na in live testing and silently killed
+// the machines); the machines step on the close/low/high triple changing, and
+// prints are stamped with the chart's own previous-bar time.
+[c15, l15, h15] = request.security(tid, "15", [close[1], low[1], high[1]], lookahead = barmerge.lookahead_on)
+
+// ── Drawings ──
+var line[]  _segLn = array.new_line()    // pair segments + resolved stop segments
+var label[] _lb    = array.new_label()   // CALL / PUT / STOP prints
+var line[]  _liveLn = array.new_line()   // last-bar only: current pair + open stops
+
+f_trimLines() =>
+    if array.size(_segLn) > 480
+        line.delete(array.get(_segLn, 0))
+        array.remove(_segLn, 0)
+f_trimLabels() =>
+    if array.size(_lb) > 480
+        label.delete(array.get(_lb, 0))
+        array.remove(_lb, 0)
+
+// ── State ──
+var int   frameKey = na        // tPriorOpen of the active frame
+var float pairH = na           // the pair in force for the active frame
+var float pairL = na
+var int   formOpen = na        // tFormOpen of the active frame (segment start)
+var float formLow  = na        // forming candle's low, last sampled
+var float formHigh = na        // forming candle's high, last sampled
+var bool  sweptL = false       // this frame: a completed 15m bar wicked below pairL
+var bool  sweptH = false       // this frame: a completed 15m bar wicked above pairH
+var bool  firedL = false
+var bool  firedH = false
+var float lastC15 = na
+var float lastL15 = na
+var float lastH15 = na
+// Open trades (latest per side): entry, frozen stop, fire time.
+var float openLEntry = na
+var float openLStop  = na      // na while the trade's own frame is still forming
+var int   openLTime  = na
+var float openHEntry = na
+var float openHStop  = na
+var int   openHTime  = na
+
+// ── The machine — steps once per NEW completed 15m bar ──
+if not na(c15) and not na(pH) and not na(pL) and (na(lastC15) or c15 != lastC15 or l15 != lastL15 or h15 != lastH15)
+    lastC15 := c15
+    lastL15 := l15
+    lastH15 := h15
+    int ax = na(time[1]) ? time : time[1]   // the completed bar's own time
+    bool isRoll = not na(tPriorOpen) and (na(frameKey) or tPriorOpen != frameKey)
+
+    // On a roll step the completed bar is the ENDING frame's last bar: judge
+    // it against the ending frame's pair BEFORE anything resets.
+    if isRoll and not na(frameKey)
+        if l15 < pairL
+            sweptL := true
+        if h15 > pairH
+            sweptH := true
+        if showCall and sweptL and not firedL and c15 > pairL
+            firedL := true
+            if not na(openLEntry) and not na(openLStop) and showStop
+                array.push(_segLn, line.new(openLTime, openLStop, ax, openLStop, xloc = xloc.bar_time, color = color.new(c_stop, 0), width = 1, style = line.style_dashed))
+                f_trimLines()
+            openLEntry := pairL
+            openLStop  := na
+            openLTime  := ax
+            array.push(_lb, label.new(ax, l15, "CALL " + str.tostring(pairL, format.mintick) + "\nstop " + str.tostring(fL, format.mintick), xloc = xloc.bar_time, style = label.style_label_up, color = c_call, textcolor = f_txtcol(c_call), size = size.small))
+            f_trimLabels()
+        if showPut and sweptH and not firedH and c15 < pairH
+            firedH := true
+            if not na(openHEntry) and not na(openHStop) and showStop
+                array.push(_segLn, line.new(openHTime, openHStop, ax, openHStop, xloc = xloc.bar_time, color = color.new(c_stop, 0), width = 1, style = line.style_dashed))
+                f_trimLines()
+            openHEntry := pairH
+            openHStop  := na
+            openHTime  := ax
+            array.push(_lb, label.new(ax, h15, "PUT " + str.tostring(pairH, format.mintick) + "\nstop " + str.tostring(fH, format.mintick), xloc = xloc.bar_time, style = label.style_label_down, color = c_put, textcolor = f_txtcol(c_put), size = size.small))
+            f_trimLabels()
+
+    // Roll: freeze the ending frame's trades at its final wick (formLow /
+    // formHigh still hold the ended frame's extremes), draw its pair segment
+    // at the OLD pair, then reset for the new frame.
+    if isRoll
+        if not na(frameKey)
+            if not na(openLEntry) and na(openLStop)
+                openLStop := formLow
+            if not na(openHEntry) and na(openHStop)
+                openHStop := formHigh
+            if showPair and not na(formOpen) and not na(pairH)
+                array.push(_segLn, line.new(formOpen, pairH, tFormOpen, pairH, xloc = xloc.bar_time, color = color.new(c_put, 35), width = 1))
+                array.push(_segLn, line.new(formOpen, pairL, tFormOpen, pairL, xloc = xloc.bar_time, color = color.new(c_call, 35), width = 1))
+                f_trimLines()
+        frameKey := tPriorOpen
+        pairH := pH
+        pairL := pL
+        formOpen := tFormOpen
+        sweptL := false
+        sweptH := false
+        firedL := false
+        firedH := false
+    formLow  := fL
+    formHigh := fH
+
+    // Stop checks — only for trades whose stop is FROZEN (their own frame has
+    // ended). A later completed bar trading through the wick stops the trade.
+    // A trade frozen at this very roll cannot be hit by this bar: the bar is
+    // inside its own frame, so its low/high never pass the frame's wick.
+    if not na(openLEntry) and not na(openLStop) and l15 < openLStop
+        if showStop
+            array.push(_segLn, line.new(openLTime, openLStop, ax, openLStop, xloc = xloc.bar_time, color = color.new(c_stop, 0), width = 1, style = line.style_dashed))
+            f_trimLines()
+        array.push(_lb, label.new(ax, l15, "STOP", xloc = xloc.bar_time, style = label.style_label_down, color = c_stop, textcolor = color.black, size = size.tiny))
+        f_trimLabels()
+        openLEntry := na
+        openLStop  := na
+        openLTime  := na
+    if not na(openHEntry) and not na(openHStop) and h15 > openHStop
+        if showStop
+            array.push(_segLn, line.new(openHTime, openHStop, ax, openHStop, xloc = xloc.bar_time, color = color.new(c_stop, 0), width = 1, style = line.style_dashed))
+            f_trimLines()
+        array.push(_lb, label.new(ax, h15, "STOP", xloc = xloc.bar_time, style = label.style_label_up, color = c_stop, textcolor = color.black, size = size.tiny))
+        f_trimLabels()
+        openHEntry := na
+        openHStop  := na
+        openHTime  := na
+
+    // Normal step (not a roll): sweeps arm the side, a close back across fires.
+    if not isRoll
+        if l15 < pairL
+            sweptL := true
+        if h15 > pairH
+            sweptH := true
+        if showCall and sweptL and not firedL and c15 > pairL
+            firedL := true
+            // A still-open older long is superseded: close out its stop segment.
+            if not na(openLEntry) and not na(openLStop) and showStop
+                array.push(_segLn, line.new(openLTime, openLStop, ax, openLStop, xloc = xloc.bar_time, color = color.new(c_stop, 0), width = 1, style = line.style_dashed))
+                f_trimLines()
+            openLEntry := pairL
+            openLStop  := na
+            openLTime  := ax
+            array.push(_lb, label.new(ax, l15, "CALL " + str.tostring(pairL, format.mintick) + "\nstop " + str.tostring(fL, format.mintick), xloc = xloc.bar_time, style = label.style_label_up, color = c_call, textcolor = f_txtcol(c_call), size = size.small))
+            f_trimLabels()
+        if showPut and sweptH and not firedH and c15 < pairH
+            firedH := true
+            if not na(openHEntry) and not na(openHStop) and showStop
+                array.push(_segLn, line.new(openHTime, openHStop, ax, openHStop, xloc = xloc.bar_time, color = color.new(c_stop, 0), width = 1, style = line.style_dashed))
+                f_trimLines()
+            openHEntry := pairH
+            openHStop  := na
+            openHTime  := ax
+            array.push(_lb, label.new(ax, h15, "PUT " + str.tostring(pairH, format.mintick) + "\nstop " + str.tostring(fH, format.mintick), xloc = xloc.bar_time, style = label.style_label_down, color = c_put, textcolor = f_txtcol(c_put), size = size.small))
+            f_trimLabels()
+
+// ── Live drawings (last bar): the current frame's pair + open trades' stops ──
+if barstate.islast
+    if array.size(_liveLn) > 0
+        for i = 0 to array.size(_liveLn) - 1
+            line.delete(array.get(_liveLn, i))
+        array.clear(_liveLn)
+    if showPair and not na(pairH) and not na(formOpen)
+        array.push(_liveLn, line.new(formOpen, pairH, time, pairH, xloc = xloc.bar_time, extend = extend.right, color = color.new(c_put, 35), width = 1))
+        array.push(_liveLn, line.new(formOpen, pairL, time, pairL, xloc = xloc.bar_time, extend = extend.right, color = color.new(c_call, 35), width = 1))
+    if showStop and not na(openLEntry)
+        float sL = na(openLStop) ? fL : openLStop
+        if not na(sL)
+            array.push(_liveLn, line.new(openLTime, sL, time, sL, xloc = xloc.bar_time, extend = extend.right, color = color.new(c_stop, 0), width = 1, style = line.style_dashed))
+    if showStop and not na(openHEntry)
+        float sH = na(openHStop) ? fH : openHStop
+        if not na(sH)
+            array.push(_liveLn, line.new(openHTime, sH, time, sH, xloc = xloc.bar_time, extend = extend.right, color = color.new(c_stop, 0), width = 1, style = line.style_dashed))
