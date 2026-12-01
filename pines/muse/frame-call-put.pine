@@ -1,10 +1,12 @@
-// Frame Call/Put — v2026.11.30.3
-// v.3 adds "latest only" (the default): just the most recent CALL, the most
-// recent PUT and the most recent STOP stay on the chart — each new print of a
-// kind clears the previous one, and resolved stop segments are not drawn.
-// Uncheck it in the settings for the full history. v.2 added the BREAK print
-// (a completed 15m bar closing through the prior 4H level on volume — the
-// GOOGL form, no sweep needed) and line style / width inputs.
+// Frame Call/Put — v2026.11.30.4
+// v.4: a trade's life now closes on the chart. The sweep trades know their
+// target — the opposite side of the pair (a CALL off the low targets the
+// prior 4H high, a PUT off the high targets the prior 4H low) — and when the
+// stop OR the target is hit, the trade is over: in latest-only mode its entry
+// print leaves the chart, leaving just the small STOP or TARGET tag. BREAK
+// trades have no known target in these rules, so they run on their stop only.
+// v.3 added "latest only" (the default): just the most recent CALL, PUT and
+// resolution tag stay on the chart. v.2 added the BREAK print and line styles.
 // The manipulation frame as chart prints, for a 15m chart. The levels are the
 // prior completed 4H candle's HIGH and LOW (the pair). A CALL prints when price
 // sweeps below the prior 4H low (a wick through it on a completed 15m bar) and
@@ -20,13 +22,13 @@
 // break print per side per 4H candle.
 // This is the chart twin of the live frame lane (same sweep rules, judged on
 // completed 15m bars instead of the lane's 5m bars, so a print can land a few
-// minutes after the lane's card). No targets — the target doctrine is parked.
+// minutes after the lane's card).
 // Historical note: the anchor sampled mid-candle on past bars is the completed
 // candle's wick (the frozen stop that actually governed the trade); live, the
 // anchor in the print is the wick so far and keeps extending until the 4H
 // candle completes. Fire and stop decisions use completed bars only.
 //@version=5
-indicator("Frame Call/Put v2026.11.30.3", shorttitle = "Frame C/P", overlay = true, max_lines_count = 500, max_labels_count = 500, max_bars_back = 500)
+indicator("Frame Call/Put v2026.11.30.4", shorttitle = "Frame C/P", overlay = true, max_lines_count = 500, max_labels_count = 500, max_bars_back = 500)
 
 // ── Inputs ──
 gA = "Prints"
@@ -34,6 +36,7 @@ showCall = input.bool(true, "CALL prints (sweep of the prior 4H low, reclaim)", 
 showPut  = input.bool(true, "PUT prints (sweep of the prior 4H high, reclaim)", group = gA)
 showBreak = input.bool(true, "BREAK prints (close through the prior 4H level, on volume)", group = gA)
 volMult  = input.float(1.5, "Breakout volume ≥ × the 20-bar average", minval = 0.5, maxval = 5.0, step = 0.1, group = gA)
+showTarget = input.bool(true, "TARGET prints (sweep trades target the opposite side of the pair)", group = gA)
 latestOnly = input.bool(true, "Show only the most recent CALL / PUT / STOP", group = gA)
 gB = "Lines"
 showPair = input.bool(true, "Prior 4H pair lines", group = gB)
@@ -71,7 +74,10 @@ var label[] _lb    = array.new_label()   // prints, when full history is shown
 var line[]  _liveLn = array.new_line()   // last-bar only: current pair + open stops
 var label lastCallLb = na                // latest-only tracking: one live label
 var label lastPutLb  = na                // per kind; a new print deletes the old
-var label lastStopLb = na
+var label lastResLb  = na                // the latest STOP / TARGET tag
+var int   lastCallSerial = 0             // serial of the label in lastCallLb
+var int   lastPutSerial  = 0
+var int   lblSerial = 0                  // creation counter for entry prints
 
 f_trimLines() =>
     if array.size(_segLn) > 480
@@ -103,18 +109,29 @@ var bool  firedBkH = false     // this frame: PUT BREAK already printed
 var float lastC15 = na
 var float lastL15 = na
 var float lastH15 = na
-// Open sweep trades (latest per side): entry, frozen stop, fire time.
+// Open sweep trades (latest per side): entry, frozen stop, target, fire time,
+// and the entry print itself (label + serial) so it can leave on resolution.
 var float openLEntry = na
 var float openLStop  = na      // na while the trade's own frame is still forming
+var float openLTarget = na     // the opposite side of the pair at fire time
 var int   openLTime  = na
+var label openLLabel = na
+var int   openLSerial = 0
 var float openHEntry = na
 var float openHStop  = na
+var float openHTarget = na
 var int   openHTime  = na
+var label openHLabel = na
+var int   openHSerial = 0
 // Open break trades (latest per side): the stop is the broken level itself.
 var float openBkLEntry = na
 var int   openBkLTime  = na
+var label openBkLLabel = na
+var int   openBkLSerial = 0
 var float openBkHEntry = na
 var int   openBkHTime  = na
+var label openBkHLabel = na
+var int   openBkHSerial = 0
 
 // ── The machine — steps once per NEW completed 15m bar ──
 if not na(c15) and not na(pH) and not na(pL) and (na(lastC15) or c15 != lastC15 or l15 != lastL15 or h15 != lastH15)
@@ -138,12 +155,17 @@ if not na(c15) and not na(pH) and not na(pL) and (na(lastC15) or c15 != lastC15 
                 f_segStop(openLTime, openLStop, ax)
             openLEntry := pairL
             openLStop  := na
+            openLTarget := pairH
             openLTime  := ax
             label nl = label.new(ax, l15, "CALL " + str.tostring(pairL, format.mintick) + "\nstop " + str.tostring(fL, format.mintick), xloc = xloc.bar_time, style = label.style_label_up, color = c_call, textcolor = f_txtcol(c_call), size = size.small)
+            lblSerial += 1
+            openLLabel := nl
+            openLSerial := lblSerial
             if latestOnly
                 if not na(lastCallLb)
                     label.delete(lastCallLb)
                 lastCallLb := nl
+                lastCallSerial := lblSerial
             else
                 array.push(_lb, nl)
                 f_trimLabels()
@@ -153,12 +175,17 @@ if not na(c15) and not na(pH) and not na(pL) and (na(lastC15) or c15 != lastC15 
                 f_segStop(openHTime, openHStop, ax)
             openHEntry := pairH
             openHStop  := na
+            openHTarget := pairL
             openHTime  := ax
             label nl = label.new(ax, h15, "PUT " + str.tostring(pairH, format.mintick) + "\nstop " + str.tostring(fH, format.mintick), xloc = xloc.bar_time, style = label.style_label_down, color = c_put, textcolor = f_txtcol(c_put), size = size.small)
+            lblSerial += 1
+            openHLabel := nl
+            openHSerial := lblSerial
             if latestOnly
                 if not na(lastPutLb)
                     label.delete(lastPutLb)
                 lastPutLb := nl
+                lastPutSerial := lblSerial
             else
                 array.push(_lb, nl)
                 f_trimLabels()
@@ -169,10 +196,14 @@ if not na(c15) and not na(pH) and not na(pL) and (na(lastC15) or c15 != lastC15 
             openBkLEntry := pairH
             openBkLTime  := ax
             label nl = label.new(ax, l15, "CALL BREAK " + str.tostring(pairH, format.mintick) + "\nstop " + str.tostring(pairH, format.mintick) + " (close)", xloc = xloc.bar_time, style = label.style_label_up, color = c_call, textcolor = f_txtcol(c_call), size = size.small)
+            lblSerial += 1
+            openBkLLabel := nl
+            openBkLSerial := lblSerial
             if latestOnly
                 if not na(lastCallLb)
                     label.delete(lastCallLb)
                 lastCallLb := nl
+                lastCallSerial := lblSerial
             else
                 array.push(_lb, nl)
                 f_trimLabels()
@@ -183,10 +214,14 @@ if not na(c15) and not na(pH) and not na(pL) and (na(lastC15) or c15 != lastC15 
             openBkHEntry := pairL
             openBkHTime  := ax
             label nl = label.new(ax, h15, "PUT BREAK " + str.tostring(pairL, format.mintick) + "\nstop " + str.tostring(pairL, format.mintick) + " (close)", xloc = xloc.bar_time, style = label.style_label_down, color = c_put, textcolor = f_txtcol(c_put), size = size.small)
+            lblSerial += 1
+            openBkHLabel := nl
+            openBkHSerial := lblSerial
             if latestOnly
                 if not na(lastPutLb)
                     label.delete(lastPutLb)
                 lastPutLb := nl
+                lastPutSerial := lblSerial
             else
                 array.push(_lb, nl)
                 f_trimLabels()
@@ -223,57 +258,129 @@ if not na(c15) and not na(pH) and not na(pL) and (na(lastC15) or c15 != lastC15 
     // bar: the bar is inside its own frame, so its low/high never pass the wick.
     if not na(openLEntry) and not na(openLStop) and l15 < openLStop
         f_segStop(openLTime, openLStop, ax)
+        if latestOnly and openLSerial == lastCallSerial and not na(openLLabel)
+            label.delete(openLLabel)
+            lastCallLb := na
+            lastCallSerial := 0
         label nl = label.new(ax, l15, "STOP", xloc = xloc.bar_time, style = label.style_label_down, color = c_stop, textcolor = color.black, size = size.tiny)
         if latestOnly
-            if not na(lastStopLb)
-                label.delete(lastStopLb)
-            lastStopLb := nl
+            if not na(lastResLb)
+                label.delete(lastResLb)
+            lastResLb := nl
         else
             array.push(_lb, nl)
             f_trimLabels()
         openLEntry := na
         openLStop  := na
+        openLTarget := na
         openLTime  := na
+        openLLabel := na
+        openLSerial := 0
     if not na(openHEntry) and not na(openHStop) and h15 > openHStop
         f_segStop(openHTime, openHStop, ax)
+        if latestOnly and openHSerial == lastPutSerial and not na(openHLabel)
+            label.delete(openHLabel)
+            lastPutLb := na
+            lastPutSerial := 0
         label nl = label.new(ax, h15, "STOP", xloc = xloc.bar_time, style = label.style_label_up, color = c_stop, textcolor = color.black, size = size.tiny)
         if latestOnly
-            if not na(lastStopLb)
-                label.delete(lastStopLb)
-            lastStopLb := nl
+            if not na(lastResLb)
+                label.delete(lastResLb)
+            lastResLb := nl
         else
             array.push(_lb, nl)
             f_trimLabels()
         openHEntry := na
         openHStop  := na
+        openHTarget := na
         openHTime  := na
+        openHLabel := na
+        openHSerial := 0
+
+    // Target checks, sweep trades — a completed bar reaching the opposite
+    // side of the pair completes the trade. Judged after the stops: a bar
+    // that spans both resolves as a stop (risk first).
+    if showTarget and not na(openLEntry) and not na(openLTarget) and h15 >= openLTarget
+        if not na(openLStop)
+            f_segStop(openLTime, openLStop, ax)
+        if latestOnly and openLSerial == lastCallSerial and not na(openLLabel)
+            label.delete(openLLabel)
+            lastCallLb := na
+            lastCallSerial := 0
+        label nl = label.new(ax, h15, "TARGET", xloc = xloc.bar_time, style = label.style_label_up, color = c_call, textcolor = f_txtcol(c_call), size = size.tiny)
+        if latestOnly
+            if not na(lastResLb)
+                label.delete(lastResLb)
+            lastResLb := nl
+        else
+            array.push(_lb, nl)
+            f_trimLabels()
+        openLEntry := na
+        openLStop  := na
+        openLTarget := na
+        openLTime  := na
+        openLLabel := na
+        openLSerial := 0
+    if showTarget and not na(openHEntry) and not na(openHTarget) and l15 <= openHTarget
+        if not na(openHStop)
+            f_segStop(openHTime, openHStop, ax)
+        if latestOnly and openHSerial == lastPutSerial and not na(openHLabel)
+            label.delete(openHLabel)
+            lastPutLb := na
+            lastPutSerial := 0
+        label nl = label.new(ax, l15, "TARGET", xloc = xloc.bar_time, style = label.style_label_down, color = c_put, textcolor = f_txtcol(c_put), size = size.tiny)
+        if latestOnly
+            if not na(lastResLb)
+                label.delete(lastResLb)
+            lastResLb := nl
+        else
+            array.push(_lb, nl)
+            f_trimLabels()
+        openHEntry := na
+        openHStop  := na
+        openHTarget := na
+        openHTime  := na
+        openHLabel := na
+        openHSerial := 0
 
     // Stop checks, break trades — a fall back into the breakout: a later
     // completed bar closing back through the broken level.
     if not na(openBkLEntry) and c15 < openBkLEntry
         f_segStop(openBkLTime, openBkLEntry, ax)
+        if latestOnly and openBkLSerial == lastCallSerial and not na(openBkLLabel)
+            label.delete(openBkLLabel)
+            lastCallLb := na
+            lastCallSerial := 0
         label nl = label.new(ax, l15, "STOP", xloc = xloc.bar_time, style = label.style_label_down, color = c_stop, textcolor = color.black, size = size.tiny)
         if latestOnly
-            if not na(lastStopLb)
-                label.delete(lastStopLb)
-            lastStopLb := nl
+            if not na(lastResLb)
+                label.delete(lastResLb)
+            lastResLb := nl
         else
             array.push(_lb, nl)
             f_trimLabels()
         openBkLEntry := na
         openBkLTime  := na
+        openBkLLabel := na
+        openBkLSerial := 0
     if not na(openBkHEntry) and c15 > openBkHEntry
         f_segStop(openBkHTime, openBkHEntry, ax)
+        if latestOnly and openBkHSerial == lastPutSerial and not na(openBkHLabel)
+            label.delete(openBkHLabel)
+            lastPutLb := na
+            lastPutSerial := 0
         label nl = label.new(ax, h15, "STOP", xloc = xloc.bar_time, style = label.style_label_up, color = c_stop, textcolor = color.black, size = size.tiny)
         if latestOnly
-            if not na(lastStopLb)
-                label.delete(lastStopLb)
-            lastStopLb := nl
+            if not na(lastResLb)
+                label.delete(lastResLb)
+            lastResLb := nl
         else
             array.push(_lb, nl)
             f_trimLabels()
         openBkHEntry := na
         openBkHTime  := na
+        openBkHLabel := na
+        openBkHSerial := 0
 
     // Normal step (not a roll): sweeps arm the side, a close back across
     // fires; a volume close through the level fires the BREAK.
@@ -288,12 +395,17 @@ if not na(c15) and not na(pH) and not na(pL) and (na(lastC15) or c15 != lastC15 
                 f_segStop(openLTime, openLStop, ax)
             openLEntry := pairL
             openLStop  := na
+            openLTarget := pairH
             openLTime  := ax
             label nl = label.new(ax, l15, "CALL " + str.tostring(pairL, format.mintick) + "\nstop " + str.tostring(fL, format.mintick), xloc = xloc.bar_time, style = label.style_label_up, color = c_call, textcolor = f_txtcol(c_call), size = size.small)
+            lblSerial += 1
+            openLLabel := nl
+            openLSerial := lblSerial
             if latestOnly
                 if not na(lastCallLb)
                     label.delete(lastCallLb)
                 lastCallLb := nl
+                lastCallSerial := lblSerial
             else
                 array.push(_lb, nl)
                 f_trimLabels()
@@ -303,12 +415,17 @@ if not na(c15) and not na(pH) and not na(pL) and (na(lastC15) or c15 != lastC15 
                 f_segStop(openHTime, openHStop, ax)
             openHEntry := pairH
             openHStop  := na
+            openHTarget := pairL
             openHTime  := ax
             label nl = label.new(ax, h15, "PUT " + str.tostring(pairH, format.mintick) + "\nstop " + str.tostring(fH, format.mintick), xloc = xloc.bar_time, style = label.style_label_down, color = c_put, textcolor = f_txtcol(c_put), size = size.small)
+            lblSerial += 1
+            openHLabel := nl
+            openHSerial := lblSerial
             if latestOnly
                 if not na(lastPutLb)
                     label.delete(lastPutLb)
                 lastPutLb := nl
+                lastPutSerial := lblSerial
             else
                 array.push(_lb, nl)
                 f_trimLabels()
@@ -319,10 +436,14 @@ if not na(c15) and not na(pH) and not na(pL) and (na(lastC15) or c15 != lastC15 
             openBkLEntry := pairH
             openBkLTime  := ax
             label nl = label.new(ax, l15, "CALL BREAK " + str.tostring(pairH, format.mintick) + "\nstop " + str.tostring(pairH, format.mintick) + " (close)", xloc = xloc.bar_time, style = label.style_label_up, color = c_call, textcolor = f_txtcol(c_call), size = size.small)
+            lblSerial += 1
+            openBkLLabel := nl
+            openBkLSerial := lblSerial
             if latestOnly
                 if not na(lastCallLb)
                     label.delete(lastCallLb)
                 lastCallLb := nl
+                lastCallSerial := lblSerial
             else
                 array.push(_lb, nl)
                 f_trimLabels()
@@ -333,10 +454,14 @@ if not na(c15) and not na(pH) and not na(pL) and (na(lastC15) or c15 != lastC15 
             openBkHEntry := pairL
             openBkHTime  := ax
             label nl = label.new(ax, h15, "PUT BREAK " + str.tostring(pairL, format.mintick) + "\nstop " + str.tostring(pairL, format.mintick) + " (close)", xloc = xloc.bar_time, style = label.style_label_down, color = c_put, textcolor = f_txtcol(c_put), size = size.small)
+            lblSerial += 1
+            openBkHLabel := nl
+            openBkHSerial := lblSerial
             if latestOnly
                 if not na(lastPutLb)
                     label.delete(lastPutLb)
                 lastPutLb := nl
+                lastPutSerial := lblSerial
             else
                 array.push(_lb, nl)
                 f_trimLabels()
