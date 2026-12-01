@@ -85,6 +85,8 @@ class PriorDayResponse(BaseModel):
     low: float
     close: float
     volume: float
+    ma5: Optional[float] = None
+    ma10: Optional[float] = None
     ma20: Optional[float] = None
     ma50: Optional[float] = None
     ma100: Optional[float] = None
@@ -96,6 +98,14 @@ class PriorDayResponse(BaseModel):
     wema8: Optional[float] = None
     wema21: Optional[float] = None
     wema50: Optional[float] = None
+    # Flag SMA family — weekly SMAs (settled, completed weeks only) from
+    # _weekly_sma_family in fetch_prior_day; daily values are ma5..ma200 above.
+    wsma5: Optional[float] = None
+    wsma10: Optional[float] = None
+    wsma20: Optional[float] = None
+    wsma50: Optional[float] = None
+    wsma100: Optional[float] = None
+    wsma200: Optional[float] = None
     pattern: str
     direction: str
     is_inside: bool

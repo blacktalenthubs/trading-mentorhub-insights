@@ -999,6 +999,9 @@ def _weekly_sma_family(symbol: str) -> dict:
     Returns all six keys always (None / False when there isn't enough history); never raises.
     """
     out = {
+        "wsma5": None, "wsma5_rising": False,
+        "wsma10": None, "wsma10_rising": False,
+        "wsma100": None, "wsma100_rising": False,
         "wsma8": None, "wsma8_rising": False,
         "wsma20": None, "wsma20_rising": False,
         "wsma50": None, "wsma50_rising": False,
@@ -1031,7 +1034,7 @@ def _weekly_sma_family(symbol: str) -> dict:
                 wk_done = wk.iloc[:-1]
         wkc = wk_done["Close"].dropna()
         done = wkc
-        for n, key in ((8, "wsma8"), (20, "wsma20"), (50, "wsma50"), (200, "wsma200")):
+        for n, key in ((5, "wsma5"), (8, "wsma8"), (10, "wsma10"), (20, "wsma20"), (50, "wsma50"), (100, "wsma100"), (200, "wsma200")):
             if len(done) >= n:
                 s = done.rolling(n).mean()
                 val = float(s.iloc[-1])
@@ -1114,6 +1117,8 @@ def fetch_prior_day(symbol: str, is_crypto: bool = False) -> dict | None:
 
                 # Compute MAs on full history
                 # Scanner redesign (2026-09) — SMA 8/21 feed ma_reclaim_8 / ma_reclaim_21.
+                hist["MA5"] = hist["Close"].rolling(window=5).mean()
+                hist["MA10"] = hist["Close"].rolling(window=10).mean()
                 hist["MA8"] = hist["Close"].rolling(window=8).mean()
                 hist["MA21"] = hist["Close"].rolling(window=21).mean()
                 hist["MA20"] = hist["Close"].rolling(window=20).mean()
@@ -1152,6 +1157,8 @@ def fetch_prior_day(symbol: str, is_crypto: bool = False) -> dict | None:
                 )
 
                 # Build return dict with essential fields
+                ma5 = last["MA5"] if pd.notna(last.get("MA5")) else None
+                ma10 = last["MA10"] if pd.notna(last.get("MA10")) else None
                 ma8 = last["MA8"] if pd.notna(last.get("MA8")) else None
                 ma21 = last["MA21"] if pd.notna(last.get("MA21")) else None
                 ma20 = last["MA20"] if pd.notna(last.get("MA20")) else None
@@ -1256,6 +1263,7 @@ def fetch_prior_day(symbol: str, is_crypto: bool = False) -> dict | None:
                     "ma8": ma8, "ma21": ma21,
                     "wema8": wema8, "wema21": wema21, "wema50": wema50, "w30": w30,
                     **_wk_fam,
+                    "ma5": ma5, "ma10": ma10,
                     "ma20": ma20, "ma50": ma50, "ma100": ma100, "ma150": ma150, "ma200": ma200,
                     "ema5": ema5, "ema5_prev": prev.get("EMA5"),
                     "ema8": ema8, "ema8_prev": prev.get("EMA8"),
@@ -1299,6 +1307,8 @@ def fetch_prior_day(symbol: str, is_crypto: bool = False) -> dict | None:
 
         # Compute MAs on full history
         # Scanner redesign (2026-09) — SMA 8/21 feed ma_reclaim_8 / ma_reclaim_21.
+        hist["MA5"] = hist["Close"].rolling(window=5).mean()
+        hist["MA10"] = hist["Close"].rolling(window=10).mean()
         hist["MA8"] = hist["Close"].rolling(window=8).mean()
         hist["MA21"] = hist["Close"].rolling(window=21).mean()
         hist["MA20"] = hist["Close"].rolling(window=20).mean()
@@ -1467,6 +1477,8 @@ def fetch_prior_day(symbol: str, is_crypto: bool = False) -> dict | None:
         except Exception:
             pass
 
+        ma5 = last["MA5"] if pd.notna(last["MA5"]) else None
+        ma10 = last["MA10"] if pd.notna(last["MA10"]) else None
         ma8 = last["MA8"] if pd.notna(last["MA8"]) else None
         ma21 = last["MA21"] if pd.notna(last["MA21"]) else None
         ma20 = last["MA20"] if pd.notna(last["MA20"]) else None
@@ -1519,6 +1531,8 @@ def fetch_prior_day(symbol: str, is_crypto: bool = False) -> dict | None:
             "wema50": wema50,
             "w30": w30,
             **_wk_fam,
+            "ma5": ma5,
+            "ma10": ma10,
             "ma20": ma20,
             "ma50": ma50,
             "ma100": ma100,
