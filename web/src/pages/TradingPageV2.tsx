@@ -170,6 +170,10 @@ const ALL_INDICATORS: IndicatorDef[] = [
   { key: "sma50", label: "SMA 50", color: "#F9A825", group: "sma" },
   { key: "sma100", label: "SMA 100", color: "#c084fc", group: "sma" },
   { key: "sma200", label: "SMA 200", color: "#C62828", group: "sma" },
+  // Flag SMA — ONE toggle for the whole flat-line set (5/10/20/50/100/200 as
+  // horizontal lines at their settled value, locked to daily or weekly — the
+  // D/W switch sits under this row in the menu). Mirrors the Flag SMA Pine.
+  { key: "flagsma", label: "Flag SMA", color: "#9C27B0", group: "sma" },
   { key: "sma30w", label: "SMA 30W", color: "#E65100", group: "sma" },
   { key: "vwap", label: "VWAP", color: "#e879f9", group: "other" },
   { key: "fvbands", label: "FV Bands", color: "#fb923c", group: "other" },
@@ -181,7 +185,7 @@ const ALL_INDICATORS: IndicatorDef[] = [
 // Key EMAs always on by default: 8 / 21 / 50 / 100 / 200.
 // Plus Victor's SMA set (2026-11-27): 8 / 21 / 50 / 200 + the 30-week.
 // Plus the Volume Profile (2026-11-29) — default ON for the D and W charts.
-const DEFAULT_INDICATORS = new Set(["ema8", "ema21", "ema50", "ema100", "ema200", "sma8", "sma21", "sma50", "sma200", "sma30w", "vp"]);
+const DEFAULT_INDICATORS = new Set(["ema8", "ema21", "ema50", "ema100", "ema200", "sma8", "sma21", "sma50", "sma200", "sma30w", "vp", "flagsma"]);
 
 function loadSavedIndicators(): Set<string> | null {
   try {
@@ -1485,6 +1489,14 @@ export default function TradingPageV2() {
   const [activeIndicators, setActiveIndicators] = useState<Set<string>>(() => {
     return loadSavedIndicators() ?? DEFAULT_INDICATORS;
   });
+  // Flag SMA lock timeframe — "D" daily (default) or "W" weekly, persisted.
+  const [flagTf, setFlagTf] = useState<"D" | "W">(
+    () => (localStorage.getItem("flagsma_tf") === "W" ? "W" : "D")
+  );
+  function toggleFlagTf(tf: "D" | "W") {
+    localStorage.setItem("flagsma_tf", tf);
+    setFlagTf(tf);
+  }
   const [showLevels, setShowLevels] = useState(
     () => localStorage.getItem("chart_levels") !== "false"
   );
@@ -1855,6 +1867,16 @@ export default function TradingPageV2() {
   const weeklyEmas = (() => {
     const pd = priorDay as Record<string, number | null | undefined> | undefined;
     return { ema8: pd?.wema8 ?? null, ema21: pd?.wema21 ?? null, ema50: pd?.wema50 ?? null };
+  })();
+  // Flag SMA values for the chart's ONE "flagsma" toggle — settled SMAs from
+  // the prior-day endpoint: daily ma5..ma200, weekly wsma5..wsma200 (completed
+  // weeks only), selected by the flagTf lock.
+  const flagSmas = (() => {
+    const pd = priorDay as Record<string, number | null | undefined> | undefined;
+    const pick = (k: string) => (typeof pd?.[k] === "number" ? (pd[k] as number) : null);
+    return flagTf === "W"
+      ? { tf: flagTf, values: { 5: pick("wsma5"), 10: pick("wsma10"), 20: pick("wsma20"), 50: pick("wsma50"), 100: pick("wsma100"), 200: pick("wsma200") } }
+      : { tf: flagTf, values: { 5: pick("ma5"), 10: pick("ma10"), 20: pick("ma20"), 50: pick("ma50"), 100: pick("ma100"), 200: pick("ma200") } };
   })();
 
   /* ── User S/R levels ── */
@@ -2452,8 +2474,8 @@ export default function TradingPageV2() {
                       <div className="space-y-0.5">
                         {ALL_INDICATORS.filter((ind) => ind.group === group).map(
                           (ind) => (
+                            <div key={ind.key}>
                             <label
-                              key={ind.key}
                               className="flex items-center gap-2 cursor-pointer px-1.5 py-0.5 rounded hover:bg-surface-3/50 transition-colors"
                             >
                               <input
@@ -2494,6 +2516,25 @@ export default function TradingPageV2() {
                                 {ind.label}
                               </span>
                             </label>
+                            {ind.key === "flagsma" && activeIndicators.has("flagsma") && (
+                              <div className="flex items-center gap-1 pl-6 pr-1.5 py-1">
+                                <span className="text-[10px] text-text-faint mr-0.5">Lock</span>
+                                {(["D", "W"] as const).map((t) => (
+                                  <button
+                                    key={t}
+                                    onClick={() => toggleFlagTf(t)}
+                                    className={`px-2 py-0.5 rounded text-[10px] font-medium border transition-colors ${
+                                      flagTf === t
+                                        ? "bg-accent/15 text-accent border-accent/30"
+                                        : "bg-surface-2/50 text-text-muted border-border-subtle hover:text-text-secondary"
+                                    }`}
+                                  >
+                                    {t === "D" ? "Daily" : "Weekly"}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                            </div>
                           )
                         )}
                       </div>
@@ -2778,6 +2819,7 @@ export default function TradingPageV2() {
               onAddLevel={handleAddLevel}
               indicators={chartIndicators}
               weeklyEmas={weeklyEmas}
+              flagSmas={flagSmas}
               hideWicks={hideWicks}
               showVolume={showVolume}
               alertMarkers={symbolAlertMarkers}

@@ -12,6 +12,17 @@ import { VolumeProfilePrimitive } from "../lib/vpPrimitive";
 // Dark-mode palette for this chart; light colors derive in lib/chartTheme.
 // The background used to be read once at creation, so a Dark → Light toggle
 // left the chart dark (Victor, 2026-11-29) — watchChartTheme reapplies on toggle.
+// Flag SMA line colors — the same set as the Flag SMA Pine (v2026.11.30.x):
+// 20 purple / 50 yellow / 200 red are Victor's canonical SMA colors.
+const FLAG_SMA_COLORS: Record<number, string> = {
+  5: "#00BCD4",
+  10: "#FF9800",
+  20: "#9C27B0",
+  50: "#FFEB3B",
+  100: "#808080",
+  200: "#FF0000",
+};
+
 const CANDLE_DARK: ChartDarkPalette = {
   background: "#050810",
   textColor: "#64748b",
@@ -47,6 +58,11 @@ interface Props {
   /** Weekly (locked) EMA values for the flat "*_flat" indicators — drawn as flat
    *  horizontal lines regardless of the chart timeframe. */
   weeklyEmas?: { ema8?: number | null; ema21?: number | null; ema50?: number | null };
+  /** Flag SMA values for the ONE "flagsma" toggle — the 5/10/20/50/100/200 SMAs
+   *  locked to the daily ("D") or weekly ("W") timeframe (settled values from
+   *  the prior-day endpoint), drawn as flat horizontal lines in the Flag SMA
+   *  Pine's colors, the 200 dotted. */
+  flagSmas?: { tf: "D" | "W"; values: Record<number, number | null> };
   hideWicks?: boolean;
   /** Volume histogram + volume MA at the bottom of the chart. */
   showVolume?: boolean;
@@ -94,6 +110,7 @@ function CandlestickChartInner({
   height = 400,
   indicators = [],
   weeklyEmas,
+  flagSmas,
   hideWicks = false,
   showVolume = true,
   profileTf,
@@ -425,7 +442,7 @@ function CandlestickChartInner({
     const drawnIndicators: { key: string; color: string; label: string }[] = [];
     // Flat MA price lines are created AFTER the price-line cleanup below (otherwise
     // they'd be wiped) — collect them here during the indicator loop.
-    const flatLines: { price: number; color: string; title: string }[] = [];
+    const flatLines: { price: number; color: string; title: string; width?: number; style?: LineStyle }[] = [];
     // Volume Profile result, computed in the indicator loop and rendered
     // after the same cleanup (histogram primitive + POC/VAH/VAL lines +
     // HVN/LVN node lines).
@@ -504,6 +521,24 @@ function CandlestickChartInner({
 
       let lineData: { time: string | number; value: number }[] = [];
 
+      // Flag SMA — ONE toggle draws all six flat lines (5/10/20/50/100/200) at
+      // their settled values locked to the daily or weekly timeframe (chosen in
+      // the page's indicator menu), in the Flag SMA Pine's colors, 200 dotted.
+      if (ind.key === "flagsma") {
+        if (flagSmas) {
+          for (const len of [5, 10, 20, 50, 100, 200]) {
+            const val = flagSmas.values[len];
+            if (val != null) {
+              const color = FLAG_SMA_COLORS[len];
+              const label = `SMA ${len} (${flagSmas.tf})`;
+              flatLines.push({ price: val, color, title: label, width: 2, style: len === 200 ? LineStyle.Dotted : LineStyle.Solid });
+              drawnIndicators.push({ key: `flagsma${len}`, color, label });
+            }
+          }
+        }
+        continue;
+      }
+
       // Flat WEEKLY EMA reference: a horizontal line at the settled weekly EMA value
       // (from the backend), LOCKED to weekly — so it stays put on any lower chart TF.
       const flatMatch = ind.key.match(/^ema(8|21|50)_flat$/);
@@ -576,7 +611,7 @@ function CandlestickChartInner({
     // the cleanup above, so they survive to render.
     for (const fl of flatLines) {
       const line = seriesRef.current!.createPriceLine({
-        price: fl.price, color: fl.color, lineWidth: 1, lineStyle: 0,
+        price: fl.price, color: fl.color, lineWidth: (fl.width ?? 1) as any, lineStyle: fl.style ?? LineStyle.Solid,
         axisLabelVisible: true, title: fl.title,
       });
       priceLinesRef.current.push(line);
@@ -707,7 +742,7 @@ function CandlestickChartInner({
     } else {
       timeScale.fitContent();
     }
-  }, [data, historyData, profileTf, levels, userLevels, entry, stop, target, indicators, weeklyEmas, hideWicks, showVolume, alertMarkers]);
+  }, [data, historyData, profileTf, levels, userLevels, entry, stop, target, indicators, weeklyEmas, flagSmas, hideWicks, showVolume, alertMarkers]);
 
   // Toggle pan/zoom off while drawing so a click drops a level cleanly.
   useEffect(() => {
