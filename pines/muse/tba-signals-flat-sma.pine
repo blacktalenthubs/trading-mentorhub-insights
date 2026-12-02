@@ -7,7 +7,8 @@
 // within the confluence % share ONE combined tag naming all of them, instead of stacking.
 // + PROXIMITY: flat lines farther than the proximity % from price are not drawn at all, so a
 // distant line (e.g. the 200 SMA in a strong uptrend) can't stretch the chart's price scale.
-indicator("TBA-signals · flat SMA", overlay=true, max_bars_back=500, max_lines_count=40, max_labels_count=40)
+// v2026.12.02.1 — added PDH/PDL, PWH/PWL, PMH/PML level lines (RTH, last completed period).
+indicator("TBA-signals · flat SMA v2026.12.02.1", overlay=true, max_bars_back=500, max_lines_count=40, max_labels_count=40)
 
 g1 = "Swings"
 pivLen  = input.int(5, "Swing pivot length", minval=2, group=g1)
@@ -679,6 +680,14 @@ _ytdPct  = not na(_ytdOpen) and _ytdOpen > 0 and not na(close) ? (close - _ytdOp
 // safe: a day's open is fixed at the bar's start, so it's known, not future data.
 Lopen = request.security(syminfo.tickerid, "D", open, lookahead=barmerge.lookahead_on)
 
+// Prior-period levels — PDH/PDL, PWH/PWL, PMH/PML from the REGULAR session (the settled RTH
+// idiom from Rumi Signals): [1] + lookahead_on = the last COMPLETED period, non-repainting,
+// identical on any chart TF.
+rthTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
+[pdhV, pdlV] = request.security(rthTkr, "D", [high[1], low[1]], lookahead=barmerge.lookahead_on)
+[pwhV, pwlV] = request.security(rthTkr, "W", [high[1], low[1]], lookahead=barmerge.lookahead_on)
+[pmhV, pmlV] = request.security(rthTkr, "M", [high[1], low[1]], lookahead=barmerge.lookahead_on)
+
 // Weekly 8 / 20 SMA — pulled from the WEEKLY series so they're identical on any chart TF
 // (lookahead_off = non-repainting; the forming week updates the value, like a normal MA overlay).
 wSma8  = request.security(syminfo.tickerid, "W", ta.sma(close, 8),  lookahead=barmerge.lookahead_off)
@@ -774,6 +783,30 @@ shOpn = input.bool(true, "Today's open", inline = "L7", group = gLn)
 cOpn = input.color(#FFB300, "", inline = "L7", group = gLn)
 wOpn = input.int(1, "w", minval = 1, maxval = 6, inline = "L7", group = gLn)
 yOpn = input.string("dotted", "", options = ["solid", "dashed", "dotted"], inline = "L7", group = gLn)
+shPdh = input.bool(true, "PDH", inline = "L8", group = gLn)
+cPdh = input.color(#FF9800, "", inline = "L8", group = gLn)
+wPdh = input.int(1, "w", minval = 1, maxval = 6, inline = "L8", group = gLn)
+yPdh = input.string("dashed", "", options = ["solid", "dashed", "dotted"], inline = "L8", group = gLn)
+shPdl = input.bool(true, "PDL", inline = "L9", group = gLn)
+cPdl = input.color(#4DB6AC, "", inline = "L9", group = gLn)
+wPdl = input.int(1, "w", minval = 1, maxval = 6, inline = "L9", group = gLn)
+yPdl = input.string("dashed", "", options = ["solid", "dashed", "dotted"], inline = "L9", group = gLn)
+shPwh = input.bool(true, "PWH", inline = "L10", group = gLn)
+cPwh = input.color(#BA68C8, "", inline = "L10", group = gLn)
+wPwh = input.int(1, "w", minval = 1, maxval = 6, inline = "L10", group = gLn)
+yPwh = input.string("dotted", "", options = ["solid", "dashed", "dotted"], inline = "L10", group = gLn)
+shPwl = input.bool(true, "PWL", inline = "L11", group = gLn)
+cPwl = input.color(#7986CB, "", inline = "L11", group = gLn)
+wPwl = input.int(1, "w", minval = 1, maxval = 6, inline = "L11", group = gLn)
+yPwl = input.string("dotted", "", options = ["solid", "dashed", "dotted"], inline = "L11", group = gLn)
+shPmh = input.bool(true, "PMH", inline = "L12", group = gLn)
+cPmh = input.color(#90A4AE, "", inline = "L12", group = gLn)
+wPmh = input.int(1, "w", minval = 1, maxval = 6, inline = "L12", group = gLn)
+yPmh = input.string("dotted", "", options = ["solid", "dashed", "dotted"], inline = "L12", group = gLn)
+shPml = input.bool(true, "PML", inline = "L13", group = gLn)
+cPml = input.color(#607D8B, "", inline = "L13", group = gLn)
+wPml = input.int(1, "w", minval = 1, maxval = 6, inline = "L13", group = gLn)
+yPml = input.string("dotted", "", options = ["solid", "dashed", "dotted"], inline = "L13", group = gLn)
 // Shared extent so every level draws the SAME length (left lookback + right extension, in bars).
 lnBack = input.int(60, "Line length ← bars", minval = 5, maxval = 300, inline = "LX", group = gLn)
 lnFwd  = input.int(3, "→ bars", minval = 0, maxval = 100, inline = "LX", group = gLn)
@@ -798,6 +831,12 @@ var line  supLn = na
 var line  recLn = na
 var line  resLn = na
 var line  opnLn = na
+var line  pdhLn = na
+var line  pdlLn = na
+var line  pwhLn = na
+var line  pwlLn = na
+var line  pmhLn = na
+var line  pmlLn = na
 var label tbaLb = na
 var label stpLb = na
 var label inLb  = na
@@ -805,6 +844,12 @@ var label supLb = na
 var label recLb = na
 var label resLb = na
 var label opnLb = na
+var label pdhLb = na
+var label pdlLb = na
+var label pwhLb = na
+var label pwlLb = na
+var label pmhLb = na
+var label pmlLb = na
 if barstate.islast
     line.delete(tbaLn)
     line.delete(stpLn)
@@ -813,6 +858,12 @@ if barstate.islast
     line.delete(recLn)
     line.delete(resLn)
     line.delete(opnLn)
+    line.delete(pdhLn)
+    line.delete(pdlLn)
+    line.delete(pwhLn)
+    line.delete(pwlLn)
+    line.delete(pmhLn)
+    line.delete(pmlLn)
     label.delete(tbaLb)
     label.delete(stpLb)
     label.delete(inLb)
@@ -820,6 +871,12 @@ if barstate.islast
     label.delete(recLb)
     label.delete(resLb)
     label.delete(opnLb)
+    label.delete(pdhLb)
+    label.delete(pdlLb)
+    label.delete(pwhLb)
+    label.delete(pwlLb)
+    label.delete(pmhLb)
+    label.delete(pmlLb)
     // Locked levels are horizontal; every line shares ONE extent so they all draw equal length.
     xL = bar_index - lnBack
     xR = bar_index + lnFwd
@@ -849,6 +906,24 @@ if barstate.islast
         opnLn := line.new(xL, Lopen, xR, Lopen, color=cOpn, width=wOpn, style=f_lstyle(yOpn))
         _openLoc = f_openLoc(Lopen, sma8v, sma21v, sma50v, sma200v)
         opnLb := label.new(xR, Lopen, "Open " + str.tostring(Lopen, format.mintick) + (_openLoc == "" ? "" : "  · " + _openLoc), style=label.style_label_left, color=cOpn, textcolor=color.black, size=size.small)
+    if shPdh and not na(pdhV)
+        pdhLn := line.new(xL, pdhV, xR, pdhV, color=cPdh, width=wPdh, style=f_lstyle(yPdh))
+        pdhLb := label.new(xR, pdhV, "PDH " + str.tostring(pdhV, format.mintick), style=label.style_label_left, color=cPdh, textcolor=f_txtcol(cPdh), size=size.small)
+    if shPdl and not na(pdlV)
+        pdlLn := line.new(xL, pdlV, xR, pdlV, color=cPdl, width=wPdl, style=f_lstyle(yPdl))
+        pdlLb := label.new(xR, pdlV, "PDL " + str.tostring(pdlV, format.mintick), style=label.style_label_left, color=cPdl, textcolor=f_txtcol(cPdl), size=size.small)
+    if shPwh and not na(pwhV)
+        pwhLn := line.new(xL, pwhV, xR, pwhV, color=cPwh, width=wPwh, style=f_lstyle(yPwh))
+        pwhLb := label.new(xR, pwhV, "PWH " + str.tostring(pwhV, format.mintick), style=label.style_label_left, color=cPwh, textcolor=f_txtcol(cPwh), size=size.small)
+    if shPwl and not na(pwlV)
+        pwlLn := line.new(xL, pwlV, xR, pwlV, color=cPwl, width=wPwl, style=f_lstyle(yPwl))
+        pwlLb := label.new(xR, pwlV, "PWL " + str.tostring(pwlV, format.mintick), style=label.style_label_left, color=cPwl, textcolor=f_txtcol(cPwl), size=size.small)
+    if shPmh and not na(pmhV)
+        pmhLn := line.new(xL, pmhV, xR, pmhV, color=cPmh, width=wPmh, style=f_lstyle(yPmh))
+        pmhLb := label.new(xR, pmhV, "PMH " + str.tostring(pmhV, format.mintick), style=label.style_label_left, color=cPmh, textcolor=f_txtcol(cPmh), size=size.small)
+    if shPml and not na(pmlV)
+        pmlLn := line.new(xL, pmlV, xR, pmlV, color=cPml, width=wPml, style=f_lstyle(yPml))
+        pmlLb := label.new(xR, pmlV, "PML " + str.tostring(pmlV, format.mintick), style=label.style_label_left, color=cPml, textcolor=f_txtcol(cPml), size=size.small)
 
 // ── Volume ratio (Zanger-style, time-of-day projection) — DAILY CHART ONLY ──
 // Same math as the standalone "Vol Ratio" indicator: projects where the day's volume will
