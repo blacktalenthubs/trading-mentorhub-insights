@@ -1,119 +1,93 @@
 //@version=5
-// PWH / PWL · LAST 5 WEEKS v2026.12.02.1
-// For each of the last 5 completed weeks, that week's HIGH, LOW and CLOSE drawn as a
-// horizontal segment across the week that FOLLOWED it — the week where those levels were
-// the operative prior-week levels (PWH / PWL / PWC). Built for day-trade backtesting: the
-// segment over any week is exactly the level set that was in play during that week.
-// Levels come from the regular session only (same RTH convention as Rumi Signals), last
-// completed week, non-repainting. Every week's High / Low / Close can be unchecked on its
-// own. On charts coarser than weekly some weeks can be skipped — use daily or intraday.
-indicator("PWH / PWL · Last 5 Weeks v2026.12.02.1", overlay = true, max_bars_back = 500, max_lines_count = 50, max_labels_count = 50)
+// PWH / PWL · LAST 5 WEEKS v2026.12.02.2
+// The last 5 completed weeks' HIGH, LOW and CLOSE (PWH / PWL / PWC, then -2 … -5), each drawn
+// as ONE flat horizontal line anchored on the last bar — the proximity-pine pattern: every tag
+// sits in the SAME column to the right of the last bar, tags fan apart when levels stack, and
+// each line is role-coloured by where price is NOW (green ▲ = support, red ▼ = resistance).
+// Levels come from the regular session only (same RTH convention as Rumi Signals), settled
+// [1]…[5] + lookahead_on, non-repainting, identical on any chart timeframe.
+// Every week's High / Low / Close can be unchecked on its own. Built for day-trade backtesting.
+indicator("PWH / PWL · Last 5 Weeks v2026.12.02.2", overlay = true, max_bars_back = 500, max_lines_count = 50, max_labels_count = 50)
 
-// ── Display ──
-gD = "Display"
-lineW      = input.int(1, "Line width", minval = 1, maxval = 6, group = gD)
-hlStyle    = input.string("solid", "High / Low style", options = ["solid", "dashed", "dotted"], group = gD)
-closeStyle = input.string("dotted", "Close style", options = ["solid", "dashed", "dotted"], group = gD)
-showLabels = input.bool(true, "Show labels", group = gD)
-extBars    = input.int(6, "Extend newest segment → bars", minval = 0, maxval = 100, group = gD)
+// ── Style (the proximity-pine draw pattern) ──
+gV        = "Style"
+supCol    = input.color(#26A69A, "Support (price above)", group = gV)
+resCol    = input.color(#EF5350, "Resistance (price below)", group = gV)
+wLine     = input.int(2, "Line width", group = gV, minval = 1, maxval = 5)
+lineLen   = input.int(80, "Line length (bars back, when NOT extended)", group = gV, minval = 10, maxval = 500)
+extendAll = input.bool(false, "Extend lines across the whole chart (infinite)", group = gV)
+showLbl   = input.bool(true, "Show tags", group = gV)
+labelX    = input.int(8, "Tag column — bars right of the last bar", group = gV, minval = 2, maxval = 40)
+lblGap    = input.float(0.5, "Fan tags apart when levels are within ± % of each other", group = gV, minval = 0.05, maxval = 5, step = 0.05) / 100.0
+lblStep   = input.int(4, "  Fan step (bars per collision)", group = gV, minval = 1, maxval = 40)
 
 // ── Per-week toggles — uncheck any High / Low / Close ──
 gW1 = "Last week"
 s1H = input.bool(true, "High", inline = "w1", group = gW1)
 s1L = input.bool(true, "Low", inline = "w1", group = gW1)
 s1C = input.bool(true, "Close", inline = "w1", group = gW1)
-c1  = input.color(#FF9800, "Colour", group = gW1)
 gW2 = "2 weeks ago"
 s2H = input.bool(true, "High", inline = "w2", group = gW2)
 s2L = input.bool(true, "Low", inline = "w2", group = gW2)
 s2C = input.bool(true, "Close", inline = "w2", group = gW2)
-c2  = input.color(#BA68C8, "Colour", group = gW2)
 gW3 = "3 weeks ago"
 s3H = input.bool(true, "High", inline = "w3", group = gW3)
 s3L = input.bool(true, "Low", inline = "w3", group = gW3)
 s3C = input.bool(true, "Close", inline = "w3", group = gW3)
-c3  = input.color(#42A5F5, "Colour", group = gW3)
 gW4 = "4 weeks ago"
 s4H = input.bool(true, "High", inline = "w4", group = gW4)
 s4L = input.bool(true, "Low", inline = "w4", group = gW4)
 s4C = input.bool(true, "Close", inline = "w4", group = gW4)
-c4  = input.color(#26A69A, "Colour", group = gW4)
 gW5 = "5 weeks ago"
 s5H = input.bool(true, "High", inline = "w5", group = gW5)
 s5L = input.bool(true, "Low", inline = "w5", group = gW5)
 s5C = input.bool(true, "Close", inline = "w5", group = gW5)
-c5  = input.color(#90A4AE, "Colour", group = gW5)
 
-f_lstyle(string s) => s == "solid" ? line.style_solid : s == "dotted" ? line.style_dotted : line.style_dashed
-f_txtcol(color c) => (color.r(c) * 0.299 + color.g(c) * 0.587 + color.b(c) * 0.114) > 150 ? color.black : color.white
-
-// ── Last completed week's HIGH / LOW / CLOSE — regular session, [1] + lookahead_on =
-//    settled values, identical on any chart TF (the Rumi Signals idiom). ──
+// ── Values — the last 5 completed weeks' H/L/C, regular session, settled offsets + lookahead_on ──
 rthTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
-[wH1, wL1, wC1] = request.security(rthTkr, "W", [high[1], low[1], close[1]], lookahead = barmerge.lookahead_on)
+[wH1, wL1, wC1, wH2, wL2, wC2, wH3, wL3, wC3, wH4, wL4, wC4, wH5, wL5, wC5] = request.security(rthTkr, "W", [high[1], low[1], close[1], high[2], low[2], close[2], high[3], low[3], close[3], high[4], low[4], close[4], high[5], low[5], close[5]], lookahead = barmerge.lookahead_on)
 
-// ── Records — one per completed week, stepped on the fetched H/L/C tuple changing (never
-//    on a fetched bar time). Each record: the week's H/L/C + the chart bar where the
-//    FOLLOWING week began (where these levels came into play). Oldest first, cap 5. ──
-var float[] rH = array.new_float()
-var float[] rL = array.new_float()
-var float[] rC = array.new_float()
-var int[]   rStart = array.new_int()
-var float lastH = na
-var float lastL = na
-var float lastC = na
-tupleChanged = na(lastH) or wH1 != lastH or wL1 != lastL or wC1 != lastC
-if tupleChanged and not na(wH1)
-    array.push(rH, wH1)
-    array.push(rL, wL1)
-    array.push(rC, wC1)
-    array.push(rStart, bar_index)
-    if array.size(rH) > 5
-        array.shift(rH)
-        array.shift(rL)
-        array.shift(rC)
-        array.shift(rStart)
-    lastH := wH1
-    lastL := wL1
-    lastC := wC1
+// ── Draw — flat lines off the last bar, all tags in one right-hand column (proximity pattern) ──
+var line[]  _ln = array.new_line()
+var label[] _lb = array.new_label()
+var float[] _drawnY = array.new_float()   // prices already tagged this bar (collision fan)
+f_xoff(float price) =>
+    _cnt = 0
+    if array.size(_drawnY) > 0
+        for _k = 0 to array.size(_drawnY) - 1
+            if math.abs(array.get(_drawnY, _k) - price) / price <= lblGap
+                _cnt := _cnt + 1
+    array.push(_drawnY, price)
+    labelX + math.min(_cnt, 6) * lblStep
+f_draw(float lvl, string nm, bool show) =>
+    if show and not na(lvl) and lvl > 0
+        sup = close > lvl
+        col = sup ? supCol : resCol
+        _xo = f_xoff(lvl)
+        array.push(_ln, line.new(bar_index - lineLen, lvl, bar_index + _xo, lvl, color = col, width = wLine, extend = extendAll ? extend.both : extend.none))
+        if showLbl
+            array.push(_lb, label.new(bar_index + _xo, lvl, nm + (sup ? "  ▲ " : "  ▼ ") + str.tostring(lvl, format.mintick), style = label.style_label_left, color = col, textcolor = color.white, size = size.small))
 
-// ── Draw — last-bar redraw of the recorded segments (the flat-SMA array pattern). ──
-var line[]  dLn = array.new_line()
-var label[] dLb = array.new_label()
 if barstate.islast
-    if array.size(dLn) > 0
-        for i = 0 to array.size(dLn) - 1
-            line.delete(array.get(dLn, i))
-        array.clear(dLn)
-    if array.size(dLb) > 0
-        for i = 0 to array.size(dLb) - 1
-            label.delete(array.get(dLb, i))
-        array.clear(dLb)
-    n = array.size(rH)
-    if n > 0
-        tgH = array.from(s1H, s2H, s3H, s4H, s5H)
-        tgL = array.from(s1L, s2L, s3L, s4L, s5L)
-        tgC = array.from(s1C, s2C, s3C, s4C, s5C)
-        cols = array.from(c1, c2, c3, c4, c5)
-        for i = 0 to n - 1
-            k = n - i              // weeks ago: 1 = last week … 5 = five weeks ago
-            ki = k - 1
-            x1 = array.get(rStart, i)
-            x2 = i < n - 1 ? array.get(rStart, i + 1) - 1 : bar_index + extBars
-            col = array.get(cols, ki)
-            sfx = k > 1 ? "-" + str.tostring(k) : ""
-            if array.get(tgH, ki)
-                vH = array.get(rH, i)
-                array.push(dLn, line.new(x1, vH, x2, vH, color = col, width = lineW, style = f_lstyle(hlStyle)))
-                if showLabels
-                    array.push(dLb, label.new(x2, vH, "PWH" + sfx + " " + str.tostring(vH, format.mintick), style = label.style_label_left, color = col, textcolor = f_txtcol(col), size = size.small))
-            if array.get(tgL, ki)
-                vL = array.get(rL, i)
-                array.push(dLn, line.new(x1, vL, x2, vL, color = col, width = lineW, style = f_lstyle(hlStyle)))
-                if showLabels
-                    array.push(dLb, label.new(x2, vL, "PWL" + sfx + " " + str.tostring(vL, format.mintick), style = label.style_label_left, color = col, textcolor = f_txtcol(col), size = size.small))
-            if array.get(tgC, ki)
-                vC = array.get(rC, i)
-                array.push(dLn, line.new(x1, vC, x2, vC, color = col, width = lineW, style = f_lstyle(closeStyle)))
-                if showLabels
-                    array.push(dLb, label.new(x2, vC, "PWC" + sfx + " " + str.tostring(vC, format.mintick), style = label.style_label_left, color = col, textcolor = f_txtcol(col), size = size.small))
+    for _l in _ln
+        line.delete(_l)
+    for _b in _lb
+        label.delete(_b)
+    array.clear(_ln)
+    array.clear(_lb)
+    array.clear(_drawnY)
+    f_draw(wH1, "PWH", s1H)
+    f_draw(wL1, "PWL", s1L)
+    f_draw(wC1, "PWC", s1C)
+    f_draw(wH2, "PWH-2", s2H)
+    f_draw(wL2, "PWL-2", s2L)
+    f_draw(wC2, "PWC-2", s2C)
+    f_draw(wH3, "PWH-3", s3H)
+    f_draw(wL3, "PWL-3", s3L)
+    f_draw(wC3, "PWC-3", s3C)
+    f_draw(wH4, "PWH-4", s4H)
+    f_draw(wL4, "PWL-4", s4L)
+    f_draw(wC4, "PWC-4", s4C)
+    f_draw(wH5, "PWH-5", s5H)
+    f_draw(wL5, "PWL-5", s5L)
+    f_draw(wC5, "PWC-5", s5C)
