@@ -1,0 +1,119 @@
+//@version=5
+// PWH / PWL · LAST 5 WEEKS v2026.12.02.1
+// For each of the last 5 completed weeks, that week's HIGH, LOW and CLOSE drawn as a
+// horizontal segment across the week that FOLLOWED it — the week where those levels were
+// the operative prior-week levels (PWH / PWL / PWC). Built for day-trade backtesting: the
+// segment over any week is exactly the level set that was in play during that week.
+// Levels come from the regular session only (same RTH convention as Rumi Signals), last
+// completed week, non-repainting. Every week's High / Low / Close can be unchecked on its
+// own. On charts coarser than weekly some weeks can be skipped — use daily or intraday.
+indicator("PWH / PWL · Last 5 Weeks v2026.12.02.1", overlay = true, max_bars_back = 500, max_lines_count = 50, max_labels_count = 50)
+
+// ── Display ──
+gD = "Display"
+lineW      = input.int(1, "Line width", minval = 1, maxval = 6, group = gD)
+hlStyle    = input.string("solid", "High / Low style", options = ["solid", "dashed", "dotted"], group = gD)
+closeStyle = input.string("dotted", "Close style", options = ["solid", "dashed", "dotted"], group = gD)
+showLabels = input.bool(true, "Show labels", group = gD)
+extBars    = input.int(6, "Extend newest segment → bars", minval = 0, maxval = 100, group = gD)
+
+// ── Per-week toggles — uncheck any High / Low / Close ──
+gW1 = "Last week"
+s1H = input.bool(true, "High", inline = "w1", group = gW1)
+s1L = input.bool(true, "Low", inline = "w1", group = gW1)
+s1C = input.bool(true, "Close", inline = "w1", group = gW1)
+c1  = input.color(#FF9800, "Colour", group = gW1)
+gW2 = "2 weeks ago"
+s2H = input.bool(true, "High", inline = "w2", group = gW2)
+s2L = input.bool(true, "Low", inline = "w2", group = gW2)
+s2C = input.bool(true, "Close", inline = "w2", group = gW2)
+c2  = input.color(#BA68C8, "Colour", group = gW2)
+gW3 = "3 weeks ago"
+s3H = input.bool(true, "High", inline = "w3", group = gW3)
+s3L = input.bool(true, "Low", inline = "w3", group = gW3)
+s3C = input.bool(true, "Close", inline = "w3", group = gW3)
+c3  = input.color(#42A5F5, "Colour", group = gW3)
+gW4 = "4 weeks ago"
+s4H = input.bool(true, "High", inline = "w4", group = gW4)
+s4L = input.bool(true, "Low", inline = "w4", group = gW4)
+s4C = input.bool(true, "Close", inline = "w4", group = gW4)
+c4  = input.color(#26A69A, "Colour", group = gW4)
+gW5 = "5 weeks ago"
+s5H = input.bool(true, "High", inline = "w5", group = gW5)
+s5L = input.bool(true, "Low", inline = "w5", group = gW5)
+s5C = input.bool(true, "Close", inline = "w5", group = gW5)
+c5  = input.color(#90A4AE, "Colour", group = gW5)
+
+f_lstyle(string s) => s == "solid" ? line.style_solid : s == "dotted" ? line.style_dotted : line.style_dashed
+f_txtcol(color c) => (color.r(c) * 0.299 + color.g(c) * 0.587 + color.b(c) * 0.114) > 150 ? color.black : color.white
+
+// ── Last completed week's HIGH / LOW / CLOSE — regular session, [1] + lookahead_on =
+//    settled values, identical on any chart TF (the Rumi Signals idiom). ──
+rthTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
+[wH1, wL1, wC1] = request.security(rthTkr, "W", [high[1], low[1], close[1]], lookahead = barmerge.lookahead_on)
+
+// ── Records — one per completed week, stepped on the fetched H/L/C tuple changing (never
+//    on a fetched bar time). Each record: the week's H/L/C + the chart bar where the
+//    FOLLOWING week began (where these levels came into play). Oldest first, cap 5. ──
+var float[] rH = array.new_float()
+var float[] rL = array.new_float()
+var float[] rC = array.new_float()
+var int[]   rStart = array.new_int()
+var float lastH = na
+var float lastL = na
+var float lastC = na
+tupleChanged = na(lastH) or wH1 != lastH or wL1 != lastL or wC1 != lastC
+if tupleChanged and not na(wH1)
+    array.push(rH, wH1)
+    array.push(rL, wL1)
+    array.push(rC, wC1)
+    array.push(rStart, bar_index)
+    if array.size(rH) > 5
+        array.shift(rH)
+        array.shift(rL)
+        array.shift(rC)
+        array.shift(rStart)
+    lastH := wH1
+    lastL := wL1
+    lastC := wC1
+
+// ── Draw — last-bar redraw of the recorded segments (the flat-SMA array pattern). ──
+var line[]  dLn = array.new_line()
+var label[] dLb = array.new_label()
+if barstate.islast
+    if array.size(dLn) > 0
+        for i = 0 to array.size(dLn) - 1
+            line.delete(array.get(dLn, i))
+        array.clear(dLn)
+    if array.size(dLb) > 0
+        for i = 0 to array.size(dLb) - 1
+            label.delete(array.get(dLb, i))
+        array.clear(dLb)
+    n = array.size(rH)
+    if n > 0
+        tgH = array.from(s1H, s2H, s3H, s4H, s5H)
+        tgL = array.from(s1L, s2L, s3L, s4L, s5L)
+        tgC = array.from(s1C, s2C, s3C, s4C, s5C)
+        cols = array.from(c1, c2, c3, c4, c5)
+        for i = 0 to n - 1
+            k = n - i              // weeks ago: 1 = last week … 5 = five weeks ago
+            ki = k - 1
+            x1 = array.get(rStart, i)
+            x2 = i < n - 1 ? array.get(rStart, i + 1) - 1 : bar_index + extBars
+            col = array.get(cols, ki)
+            sfx = k > 1 ? "-" + str.tostring(k) : ""
+            if array.get(tgH, ki)
+                vH = array.get(rH, i)
+                array.push(dLn, line.new(x1, vH, x2, vH, color = col, width = lineW, style = f_lstyle(hlStyle)))
+                if showLabels
+                    array.push(dLb, label.new(x2, vH, "PWH" + sfx + " " + str.tostring(vH, format.mintick), style = label.style_label_left, color = col, textcolor = f_txtcol(col), size = size.small))
+            if array.get(tgL, ki)
+                vL = array.get(rL, i)
+                array.push(dLn, line.new(x1, vL, x2, vL, color = col, width = lineW, style = f_lstyle(hlStyle)))
+                if showLabels
+                    array.push(dLb, label.new(x2, vL, "PWL" + sfx + " " + str.tostring(vL, format.mintick), style = label.style_label_left, color = col, textcolor = f_txtcol(col), size = size.small))
+            if array.get(tgC, ki)
+                vC = array.get(rC, i)
+                array.push(dLn, line.new(x1, vC, x2, vC, color = col, width = lineW, style = f_lstyle(closeStyle)))
+                if showLabels
+                    array.push(dLb, label.new(x2, vC, "PWC" + sfx + " " + str.tostring(vC, format.mintick), style = label.style_label_left, color = col, textcolor = f_txtcol(col), size = size.small))
