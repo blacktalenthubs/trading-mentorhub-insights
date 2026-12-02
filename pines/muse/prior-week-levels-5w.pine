@@ -1,15 +1,19 @@
 //@version=5
-// PWH / PWL · LAST 5 WEEKS v2026.12.02.3
+// PWH / PWL · LAST 5 WEEKS v2026.12.02.4
 // The last 5 completed weeks' HIGH, LOW and CLOSE (PWH / PWL / PWC, then -2 … -5), each drawn
 // as ONE flat horizontal line anchored on the last bar — the proximity-pine pattern: every tag
 // sits in the SAME column to the right of the last bar, tags fan apart when levels stack, and
 // each line is role-coloured by where price is NOW (green ▲ = support, red ▼ = resistance).
 // CONFLUENCE: levels within ± the merge % of each other fuse into ONE thicker line whose tag
 // names every member + a ·×N count ("PWH + PWC-2 ·×2"), anchored on the member nearest price.
+// SMA CONFLUENCE: when a flat 5/10/20/50/100/200 SMA (settled, on the SMA timeframe) sits within
+// the same merge % of a level in a cluster, the SMA joins that cluster's tag and count
+// ("PWH + 50 SMA ·×2") — the line stays anchored on the weekly level, the SMA only names.
+// SMAs never draw on their own here; they only confirm a level.
 // Levels come from the regular session only (same RTH convention as Rumi Signals), settled
 // [1]…[5] + lookahead_on, non-repainting, identical on any chart timeframe.
 // Every week's High / Low / Close can be unchecked on its own. Built for day-trade backtesting.
-indicator("PWH / PWL · Last 5 Weeks v2026.12.02.3", overlay = true, max_bars_back = 500, max_lines_count = 50, max_labels_count = 50)
+indicator("PWH / PWL · Last 5 Weeks v2026.12.02.4", overlay = true, max_bars_back = 500, max_lines_count = 50, max_labels_count = 50)
 
 // ── Style (the proximity-pine draw pattern) ──
 gV        = "Style"
@@ -46,15 +50,30 @@ s5H = input.bool(true, "High", inline = "w5", group = gW5)
 s5L = input.bool(true, "Low", inline = "w5", group = gW5)
 s5C = input.bool(true, "Close", inline = "w5", group = gW5)
 
+// ── SMA confluence — an SMA within the merge % of a level joins that level's tag ──
+gSM    = "SMA confluence"
+enS5   = input.bool(true, "5", inline = "sm", group = gSM)
+enS10  = input.bool(true, "10", inline = "sm", group = gSM)
+enS20  = input.bool(true, "20", inline = "sm", group = gSM)
+enS50  = input.bool(true, "50", inline = "sm", group = gSM)
+enS100 = input.bool(true, "100", inline = "sm", group = gSM)
+enS200 = input.bool(true, "200", inline = "sm", group = gSM)
+smaTf  = input.timeframe("D", "SMA timeframe", group = gSM)
+
 // ── Values — the last 5 completed weeks' H/L/C, regular session, settled offsets + lookahead_on ──
 rthTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
 [wH1, wL1, wC1, wH2, wL2, wC2, wH3, wL3, wC3, wH4, wL4, wC4, wH5, wL5, wC5] = request.security(rthTkr, "W", [high[1], low[1], close[1], high[2], low[2], close[2], high[3], low[3], close[3], high[4], low[4], close[4], high[5], low[5], close[5]], lookahead = barmerge.lookahead_on)
+// Flat SMAs — settled [1] + lookahead_on on the SMA timeframe (the proximity idiom): the prior
+// bar's closed SMA, flat all session, non-repainting, identical on any chart TF.
+[sma5, sma10, sma20, sma50, sma100, sma200] = request.security(syminfo.tickerid, smaTf, [ta.sma(close, 5)[1], ta.sma(close, 10)[1], ta.sma(close, 20)[1], ta.sma(close, 50)[1], ta.sma(close, 100)[1], ta.sma(close, 200)[1]], lookahead = barmerge.lookahead_on)
 
 // ── Draw — flat lines off the last bar, all tags in one right-hand column (proximity pattern) ──
 var line[]   _ln = array.new_line()
 var label[]  _lb = array.new_label()
-var float[]  _cv = array.new_float()      // candidates (enabled levels only)
+var float[]  _cv = array.new_float()      // candidates (enabled weekly levels only)
 var string[] _cn = array.new_string()
+var float[]  _sv = array.new_float()      // enabled SMA values (confluence guests)
+var string[] _sn = array.new_string()
 var float[]  _drawnY = array.new_float()  // prices already tagged this bar (collision fan)
 f_xoff(float price) =>
     _cnt = 0
@@ -75,6 +94,10 @@ f_cand(float v, string nm, bool show) =>
     if show and not na(v) and v > 0
         array.push(_cv, v)
         array.push(_cn, nm)
+f_sma(float v, string nm, bool show) =>
+    if show and not na(v) and v > 0
+        array.push(_sv, v)
+        array.push(_sn, nm)
 
 if barstate.islast
     for _l in _ln
@@ -85,6 +108,8 @@ if barstate.islast
     array.clear(_lb)
     array.clear(_cv)
     array.clear(_cn)
+    array.clear(_sv)
+    array.clear(_sn)
     array.clear(_drawnY)
     f_cand(wH1, "PWH", s1H)
     f_cand(wL1, "PWL", s1L)
@@ -101,10 +126,19 @@ if barstate.islast
     f_cand(wH5, "PWH-5", s5H)
     f_cand(wL5, "PWL-5", s5L)
     f_cand(wC5, "PWC-5", s5C)
+    f_sma(sma5, "5 SMA", enS5)
+    f_sma(sma10, "10 SMA", enS10)
+    f_sma(sma20, "20 SMA", enS20)
+    f_sma(sma50, "50 SMA", enS50)
+    f_sma(sma100, "100 SMA", enS100)
+    f_sma(sma200, "200 SMA", enS200)
     // ── CONFLUENCE — group levels within confPct of the cluster's first member into ONE thicker
-    //    line naming every member; the line sits on the REAL member nearest price, never an average. ──
+    //    line naming every member; the line sits on the REAL weekly member nearest price, never
+    //    an average. Then SMA CONFLUENCE: an SMA within confPct of ANY member of the cluster
+    //    joins its tag + count (an SMA joins at most one cluster, and never moves the anchor). ──
     if array.size(_cv) > 0
         _used = array.new_bool(array.size(_cv), false)
+        _sUsed = array.new_bool(array.size(_sv), false)
         for _i = 0 to array.size(_cv) - 1
             if not array.get(_used, _i)
                 vi     = array.get(_cv, _i)
@@ -112,6 +146,8 @@ if barstate.islast
                 cnt    = 1
                 _near  = vi
                 _nearD = math.abs(close - vi)
+                _mem   = array.new_float()
+                array.push(_mem, vi)
                 array.set(_used, _i, true)
                 if _i < array.size(_cv) - 1
                     for _j = _i + 1 to array.size(_cv) - 1
@@ -120,9 +156,23 @@ if barstate.islast
                             if math.abs(_vj - vi) / vi <= confPct
                                 nm  := nm + " + " + array.get(_cn, _j)
                                 cnt := cnt + 1
+                                array.push(_mem, _vj)
                                 if math.abs(close - _vj) < _nearD
                                     _near  := _vj
                                     _nearD := math.abs(close - _vj)
                                 array.set(_used, _j, true)
+                if array.size(_sv) > 0
+                    for _s = 0 to array.size(_sv) - 1
+                        if not array.get(_sUsed, _s)
+                            _svv = array.get(_sv, _s)
+                            _hit = false
+                            for _m = 0 to array.size(_mem) - 1
+                                _mv = array.get(_mem, _m)
+                                if math.abs(_svv - _mv) / _mv <= confPct
+                                    _hit := true
+                            if _hit
+                                nm  := nm + " + " + array.get(_sn, _s)
+                                cnt := cnt + 1
+                                array.set(_sUsed, _s, true)
                 base = cnt > 1 ? nm + "  ·×" + str.tostring(cnt) : nm
                 f_draw(_near, base, cnt > 1 ? wLine + 2 : wLine)
