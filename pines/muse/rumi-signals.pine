@@ -1,5 +1,5 @@
 //@version=6
-// Rumi Signals v2026.12.02.1 — version is in the indicator title too: if the chart legend
+// Rumi Signals v2026.12.02.2 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
 // Victor's signal menu (dictated 2026-12-02), drawn as labels on the bar that
@@ -45,7 +45,7 @@
 // them. His short list also named "PDH break"; it is drawn here as the
 // PDH WICK + LOST (the failed break), not as a separate marker.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("Rumi Signals · v2026.12.02.1", shorttitle = "Rumi Signals", overlay = true, max_labels_count = 500)
+indicator("Rumi Signals · v2026.12.02.2", shorttitle = "Rumi Signals", overlay = true, max_labels_count = 500)
 
 gL = "Long signals"
 show4HRec  = input.bool(true, "4H reclaim", group = gL)
@@ -84,7 +84,7 @@ sessT = request.security(rthTkr, "D", time, lookahead = barmerge.lookahead_on)
 // ── timeframe guard ──
 bool wrongTF = timeframe.period != "15"
 var label warnLbl = na
-if wrongTF and barstate.islast
+if wrongTF and bar_index == last_bar_index
     if na(warnLbl)
         warnLbl := label.new(bar_index, close, "Use on a 15-minute chart", style = label.style_label_left, color = color.new(#C62828, 0), textcolor = color.white, size = size.normal)
 if not wrongTF and not na(warnLbl)
@@ -113,8 +113,19 @@ var bool  f4HLost = false
 var bool  f4HBrk = false
 var float prevClose = na
 
-// Judge the just-completed chart bar (bar [1]) once, when a new bar opens.
-if not wrongTF and barstate.isnewbar and bar_index >= 1
+// Judge the just-completed chart bar (bar [1]) once per bar. The step
+// triggers on the completed bar's close / low / high CHANGING — the settled
+// idiom from 4h-signals-only (v2026.11.22.21) — instead of barstate, whose
+// isnewbar identifier failed to compile on Victor's editor (CE10272,
+// 2026-12-02). No barstate identifier is used anywhere in this script.
+var float lastStepC = na
+var float lastStepL = na
+var float lastStepH = na
+bool stepNow = not wrongTF and bar_index >= 1 and (na(lastStepC) or close[1] != lastStepC or low[1] != lastStepL or high[1] != lastStepH)
+if stepNow
+    lastStepC := close[1]
+    lastStepL := low[1]
+    lastStepH := high[1]
     float o1 = open[1]
     float h1 = high[1]
     float l1 = low[1]
