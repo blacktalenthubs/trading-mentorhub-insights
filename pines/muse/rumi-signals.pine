@@ -1,6 +1,12 @@
 //@version=6
-// Rumi Signals v2026.12.02.5 — version is in the indicator title too: if the chart legend
+// Rumi Signals v2026.12.02.6 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
+// v2026.12.02.6: setups confirm on completed 5-MINUTE closes instead of
+//   15-minute (Victor, 2026-12-02: "can we use 5mins close instead of
+//   15mins — since we are deduping so its fine"). The once-per-day /
+//   once-per-window flags plus the one-tag-per-kind rule absorb the
+//   extra fires a faster close brings. Pine only — the alert lanes
+//   keep their 15m confirmation.
 // v2026.12.02.5: one tag per signal kind — the tag MOVES to the most
 //   recent fire (Victor, 2026-12-02: "when the 4h reclaim happens again
 //   we move to the most recent reclaim"). A second 4H reclaim deletes
@@ -21,7 +27,7 @@
 // v2026.12.02.1: first build — 15m-chart only, markers only.
 // ─────────────────────────────────────────────────────────────────────────────
 // Victor's signal menu (dictated 2026-12-02), drawn as labels on the bar that
-// confirms each setup. Every setup is judged on COMPLETED 15-minute closes —
+// confirms each setup. Every setup is judged on COMPLETED 5-minute closes —
 // never on a wick alone — the same close rule as the signal lanes.
 //
 // Levels are REGULAR-SESSION levels (Victor, 2026-12-02: "switch the 4h
@@ -32,36 +38,36 @@
 //     24h chart as on an RTH chart.
 //   • PDH / PDL = prior regular-session day's high / low.
 //   • PWH / PWL = prior regular-session week's high / low.
-// Only regular-session 15m bars are judged (09:30–16:00 ET).
+// Only regular-session 5m bars are judged (09:30–16:00 ET).
 //
 // LONG signals (green labels under the bar):
-//   • 4H RECLAIM — price swept below the prior 4H low and a 15m bar closed
+//   • 4H RECLAIM — price swept below the prior 4H low and a 5m bar closed
 //     back above it. Once per 4H candle.
-//   • PDL RECLAIM — price traded below the PDL and a 15m bar closed back
+//   • PDL RECLAIM — price traded below the PDL and a 5m bar closed back
 //     above it. Once per day.
-//   • PDH RECLAIM — price was above the PDH, lost it on a 15m close, and a
-//     15m bar closed back above it. Once per day.
-//   • PDH BREAK — the day's first 15m close above the PDH after starting
+//   • PDH RECLAIM — price was above the PDH, lost it on a 5m close, and a
+//     5m bar closed back above it. Once per day.
+//   • PDH BREAK — the day's first 5m close above the PDH after starting
 //     under it. Once per day.
 //   • GAP AND GO — the session OPENS above the PWH (or the PWL) after the
 //     prior day closed below that line, and the open is no more than 1%
 //     over the line (Victor's gap form, 2026-11-28). The open is the
 //     signal — no close or retest wait. Once per day.
 // SHORT signals (red labels over the bar):
-//   • PDH WICK + LOST — price wicked above the PDH and a 15m bar closed
+//   • PDH WICK + LOST — price wicked above the PDH and a 5m bar closed
 //     back below it (a break that fails, or a lost break, both read the
 //     same). Once per day.
-//   • PDL BREAK — the day's first 15m close below the PDL after starting
+//   • PDL BREAK — the day's first 5m close below the PDL after starting
 //     above it. Once per day.
-//   • 4H BREAK — a 15m bar closes below the prior 4H low. Once per 4H candle.
-//   • 4H WICK + LOST — price swept above the prior 4H high and a 15m bar
+//   • 4H BREAK — a 5m bar closes below the prior 4H low. Once per 4H candle.
+//   • 4H WICK + LOST — price swept above the prior 4H high and a 5m bar
 //     closed back below it. Once per 4H candle.
 // NOT in the menu (Victor's list, 2026-12-02): 4H breaks to the long side,
 // the day-level bounces, and TBA pattern breaks — this script does not draw
 // them. His short list also named "PDH break"; it is drawn here as the
 // PDH WICK + LOST (the failed break), not as a separate marker.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("Rumi Signals · v2026.12.02.5", shorttitle = "Rumi Signals", overlay = true, max_lines_count = 100, max_labels_count = 500)
+indicator("Rumi Signals · v2026.12.02.6", shorttitle = "Rumi Signals", overlay = true, max_lines_count = 100, max_labels_count = 500)
 
 gL = "Long signals"
 show4HRec  = input.bool(true, "4H reclaim", group = gL)
@@ -70,7 +76,7 @@ showPDHRec = input.bool(true, "PDH reclaim", group = gL)
 showPDHBrk = input.bool(true, "PDH break", group = gL)
 showGap    = input.bool(true, "Gap and go (over PWH / PWL)", group = gL)
 gS = "Short signals"
-showPDHLost  = input.bool(true, "PDH wick + lost (15m close)", group = gS)
+showPDHLost  = input.bool(true, "PDH wick + lost (5m close)", group = gS)
 showPDLBrk   = input.bool(true, "PDL break", group = gS)
 show4HBrk    = input.bool(true, "4H break (close under prior 4H low)", group = gS)
 show4HLost   = input.bool(true, "4H wick + lost", group = gS)
@@ -114,11 +120,11 @@ rthOpen   = request.security(rthTkr, "D", open,       lookahead = barmerge.looka
 dayKeyF   = request.security(rthTkr, "D", time[1],    lookahead = barmerge.lookahead_on)
 // Prior-week high / low (regular-session weekly bars).
 [pwH, pwL] = request.security(rthTkr, "W", [high[1], low[1]], lookahead = barmerge.lookahead_on)
-// The last COMPLETED 15m bar of the chart symbol — the judging feed. No bar
+// The last COMPLETED 5m bar of the chart symbol — the judging feed. No bar
 // time is fetched with it (a same-timeframe time fetch comes back na and
 // silently stops the machines — the v2026.11.22.21 lesson); the machines
 // step on the bar's close / low / high changing instead.
-[c15, l15, h15] = request.security(tid, "15", [close[1], low[1], high[1]], lookahead = barmerge.lookahead_on)
+[c5, l5, h5] = request.security(tid, "5", [close[1], low[1], high[1]], lookahead = barmerge.lookahead_on)
 // Judging runs only while the regular session is live: the chart's own bar
 // sits inside the mapped RTH session's open–close span.
 bool sessionLive = not na(sessT) and not na(sessClose) and time >= sessT and time < sessClose
@@ -173,14 +179,14 @@ var float lastStepC = na
 var float lastStepL = na
 var float lastStepH = na
 
-bool stepNow = sessionLive and not na(c15) and (na(lastStepC) or c15 != lastStepC or l15 != lastStepL or h15 != lastStepH)
+bool stepNow = sessionLive and not na(c5) and (na(lastStepC) or c5 != lastStepC or l5 != lastStepL or h5 != lastStepH)
 if stepNow
-    lastStepC := c15
-    lastStepL := l15
-    lastStepH := h15
-    float h1 = h15
-    float l1 = l15
-    float c1 = c15
+    lastStepC := c5
+    lastStepL := l5
+    lastStepH := h5
+    float h1 = h5
+    float l1 = l5
+    float c1 = c5
     // first step ever: take the pair as it stands, judge nothing yet
     if na(pairH) or na(pairL)
         pairH := pairF_H
