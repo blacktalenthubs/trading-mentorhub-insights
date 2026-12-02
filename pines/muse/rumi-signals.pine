@@ -1,12 +1,20 @@
 //@version=6
-// Rumi Signals v2026.12.02.2 — version is in the indicator title too: if the chart legend
+// Rumi Signals v2026.12.02.3 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
+// v2026.12.02.3: works on ANY chart timeframe, and draws the levels as lines.
+//   The setups are judged on the completed-15m series fetched from the chart
+//   symbol (the 4h-signals-only idiom: step on the fetched bar's close / low /
+//   high changing), so the chart itself can be 5m, 15m, 1H or daily. On
+//   charts coarser than 15m Pine can only see the latest completed 15m bar
+//   per chart bar, so some intraday fires are seen late or missed there —
+//   the 15m chart stays the exact one. The six levels (prior RTH 4H high /
+//   low, PDH / PDL, PWH / PWL) now draw as lines with price tags.
+// v2026.12.02.2: dropped the barstate identifiers (CE10272 on Victor's editor).
+// v2026.12.02.1: first build — 15m-chart only, markers only.
 // ─────────────────────────────────────────────────────────────────────────────
 // Victor's signal menu (dictated 2026-12-02), drawn as labels on the bar that
 // confirms each setup. Every setup is judged on COMPLETED 15-minute closes —
-// never on a wick alone — the same close rule as the signal lanes. USE ON A
-// 15-MINUTE CHART: on any other timeframe the script draws a warning and no
-// signals, rather than judging the wrong bars.
+// never on a wick alone — the same close rule as the signal lanes.
 //
 // Levels are REGULAR-SESSION levels (Victor, 2026-12-02: "switch the 4h
 // signals to the regular sessions 4h — the signal should be base off that"):
@@ -16,7 +24,7 @@
 //     24h chart as on an RTH chart.
 //   • PDH / PDL = prior regular-session day's high / low.
 //   • PWH / PWL = prior regular-session week's high / low.
-// Only regular-session bars are judged (09:30–16:00 ET starts).
+// Only regular-session 15m bars are judged (09:30–16:00 ET).
 //
 // LONG signals (green labels under the bar):
 //   • 4H RECLAIM — price swept below the prior 4H low and a 15m bar closed
@@ -27,10 +35,10 @@
 //     15m bar closed back above it. Once per day.
 //   • PDH BREAK — the day's first 15m close above the PDH after starting
 //     under it. Once per day.
-//   • GAP AND GO — the session's first 15m bar OPENS above the PWH (or the
-//     PWL) after the prior day closed below that line, and the open is no
-//     more than 1% over the line (Victor's gap form, 2026-11-28). The open
-//     is the signal — no close or retest wait. Once per day.
+//   • GAP AND GO — the session OPENS above the PWH (or the PWL) after the
+//     prior day closed below that line, and the open is no more than 1%
+//     over the line (Victor's gap form, 2026-11-28). The open is the
+//     signal — no close or retest wait. Once per day.
 // SHORT signals (red labels over the bar):
 //   • PDH WICK + LOST — price wicked above the PDH and a 15m bar closed
 //     back below it (a break that fails, or a lost break, both read the
@@ -45,7 +53,7 @@
 // them. His short list also named "PDH break"; it is drawn here as the
 // PDH WICK + LOST (the failed break), not as a separate marker.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("Rumi Signals · v2026.12.02.2", shorttitle = "Rumi Signals", overlay = true, max_labels_count = 500)
+indicator("Rumi Signals · v2026.12.02.3", shorttitle = "Rumi Signals", overlay = true, max_lines_count = 100, max_labels_count = 500)
 
 gL = "Long signals"
 show4HRec  = input.bool(true, "4H reclaim", group = gL)
@@ -58,15 +66,28 @@ showPDHLost  = input.bool(true, "PDH wick + lost (15m close)", group = gS)
 showPDLBrk   = input.bool(true, "PDL break", group = gS)
 show4HBrk    = input.bool(true, "4H break (close under prior 4H low)", group = gS)
 show4HLost   = input.bool(true, "4H wick + lost", group = gS)
+gN = "Level lines"
+showPair = input.bool(true, "Prior RTH 4H high / low", group = gN)
+showPD   = input.bool(true, "PDH / PDL", group = gN)
+showPW   = input.bool(true, "PWH / PWL", group = gN)
 
 c_long  = color.new(#2E7D32, 0)
 c_short = color.new(#C62828, 0)
+c_pairH = #FF0000
+c_pairL = #43A047
+c_pdh   = #EF5350
+c_pdl   = #26A69A
+c_pwh   = #C62828
+c_pwl   = #00897B
+f_txtcol(color c) => (color.r(c) * 0.299 + color.g(c) * 0.587 + color.b(c) * 0.114) > 150 ? color.black : color.white
 
 // ── levels (regular-session series, settled [1] + lookahead — the house idiom) ──
 tid    = syminfo.tickerid
 rthTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
-// Prior completed RTH 4H candle — the pair.
-[p4H, p4L] = request.security(rthTkr, "240", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+// Prior completed RTH 4H candle — the pair; plus the FORMING candle's open
+// time (an HTF fetch — its times arrive fine, unlike same-timeframe fetches).
+[pairF_H, pairF_L] = request.security(rthTkr, "240", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+formT = request.security(rthTkr, "240", time, lookahead = barmerge.lookahead_on)
 // Prior-day high / low / close from the REGULAR session; the level rolls the
 // instant a regular session CLOSES (16:00 ET), not at the next open — the
 // same idiom as 4h-signals-only, so overnight the just-closed session is
@@ -76,25 +97,31 @@ rthTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
 rthClosed = not na(rthCloseT) and time >= rthCloseT
 pdh = rthClosed ? pdH0 : pdH1
 pdl = rthClosed ? pdL0 : pdL1
+// The mapped RTH session's open + close times and its open price (the gap
+// read), plus the PRIOR session's open time as the day key — it changes
+// exactly once, when a new regular session opens.
+sessT     = request.security(rthTkr, "D", time,       lookahead = barmerge.lookahead_on)
+sessClose = request.security(rthTkr, "D", time_close, lookahead = barmerge.lookahead_on)
+rthOpen   = request.security(rthTkr, "D", open,       lookahead = barmerge.lookahead_on)
+dayKeyF   = request.security(rthTkr, "D", time[1],    lookahead = barmerge.lookahead_on)
 // Prior-week high / low (regular-session weekly bars).
 [pwH, pwL] = request.security(rthTkr, "W", [high[1], low[1]], lookahead = barmerge.lookahead_on)
-// The mapped RTH session's open time — the gap-and-go bar starts exactly here.
-sessT = request.security(rthTkr, "D", time, lookahead = barmerge.lookahead_on)
+// The last COMPLETED 15m bar of the chart symbol — the judging feed. No bar
+// time is fetched with it (a same-timeframe time fetch comes back na and
+// silently stops the machines — the v2026.11.22.21 lesson); the machines
+// step on the bar's close / low / high changing instead.
+[c15, l15, h15] = request.security(tid, "15", [close[1], low[1], high[1]], lookahead = barmerge.lookahead_on)
+// Judging runs only while the regular session is live: the chart's own bar
+// sits inside the mapped RTH session's open–close span.
+bool sessionLive = not na(sessT) and not na(sessClose) and time >= sessT and time < sessClose
 
-// ── timeframe guard ──
-bool wrongTF = timeframe.period != "15"
-var label warnLbl = na
-if wrongTF and bar_index == last_bar_index
-    if na(warnLbl)
-        warnLbl := label.new(bar_index, close, "Use on a 15-minute chart", style = label.style_label_left, color = color.new(#C62828, 0), textcolor = color.white, size = size.normal)
-if not wrongTF and not na(warnLbl)
-    label.delete(warnLbl)
-    warnLbl := na
-
-// ── state (global scope only; reset on a new ET day / a new 4H window) ──
-var int   curDay = na
-var int   curWin = na
+// ── state (global scope only; reset on a new session / a new 4H window) ──
+var int   curDayKey = na
+var int   curFormT = na
+var float pairH = na            // the pair the CURRENT window is judged against
+var float pairL = na
 var bool  judged = false        // the day's first judged close has been seen
+var bool  gapChecked = false
 var bool  abovePDH = false      // last judged close was over the PDH
 var bool  everAbovePDH = false
 var bool  belowPDL = false      // last judged close was under the PDL
@@ -112,34 +139,30 @@ var bool  f4HRec = false
 var bool  f4HLost = false
 var bool  f4HBrk = false
 var float prevClose = na
-
-// Judge the just-completed chart bar (bar [1]) once per bar. The step
-// triggers on the completed bar's close / low / high CHANGING — the settled
-// idiom from 4h-signals-only (v2026.11.22.21) — instead of barstate, whose
-// isnewbar identifier failed to compile on Victor's editor (CE10272,
-// 2026-12-02). No barstate identifier is used anywhere in this script.
 var float lastStepC = na
 var float lastStepL = na
 var float lastStepH = na
-bool stepNow = not wrongTF and bar_index >= 1 and (na(lastStepC) or close[1] != lastStepC or low[1] != lastStepL or high[1] != lastStepH)
+
+bool stepNow = sessionLive and not na(c15) and (na(lastStepC) or c15 != lastStepC or l15 != lastStepL or h15 != lastStepH)
 if stepNow
-    lastStepC := close[1]
-    lastStepL := low[1]
-    lastStepH := high[1]
-    float o1 = open[1]
-    float h1 = high[1]
-    float l1 = low[1]
-    float c1 = close[1]
-    int   t1 = time[1]
-    int mins = hour(t1, "America/New_York") * 60 + minute(t1, "America/New_York")
-    bool inRTH = mins >= 570 and mins < 960
-    if inRTH and not na(p4H) and not na(p4L) and not na(pdh) and not na(pdl)
-        int dKey = year(t1, "America/New_York") * 10000 + month(t1, "America/New_York") * 100 + dayofmonth(t1, "America/New_York")
-        int wKey = dKey * 10 + int((mins - 570) / 240)
-        if dKey != curDay
-            curDay := dKey
-            curWin := wKey
+    lastStepC := c15
+    lastStepL := l15
+    lastStepH := h15
+    float h1 = h15
+    float l1 = l15
+    float c1 = c15
+    // first step ever: take the pair as it stands, judge nothing yet
+    if na(pairH) or na(pairL)
+        pairH := pairF_H
+        pairL := pairF_L
+        curFormT := formT
+        curDayKey := dayKeyF
+    if not na(pairH) and not na(pairL) and not na(pdh) and not na(pdl)
+        // a new session resets the daily machines BEFORE this bar is judged
+        if not na(dayKeyF) and dayKeyF != curDayKey
+            curDayKey := dayKeyF
             judged := false
+            gapChecked := false
             abovePDH := false
             everAbovePDH := false
             belowPDL := false
@@ -151,19 +174,7 @@ if stepNow
             fPDHLost := false
             fPDLBrk := false
             fGap := false
-            sweptLow := false
-            sweptHigh := false
-            f4HRec := false
-            f4HLost := false
-            f4HBrk := false
             prevClose := na
-        else if wKey != curWin
-            curWin := wKey
-            sweptLow := false
-            sweptHigh := false
-            f4HRec := false
-            f4HLost := false
-            f4HBrk := false
         bool wasJudged = judged
         // extremes first — a bar that sweeps and closes back across is
         // the reclaim itself (the lanes' own order).
@@ -171,9 +182,9 @@ if stepNow
             dipPDL := true
         if h1 > pdh
             pokePDH := true
-        if l1 < p4L
+        if l1 < pairL
             sweptLow := true
-        if h1 > p4H
+        if h1 > pairH
             sweptHigh := true
         // the day's first judged close only sets the side — a day that
         // starts over the PDH has no break to fire, and one that starts
@@ -185,6 +196,19 @@ if stepNow
                 everAbovePDH := true
             if c1 < pdl
                 belowPDL := true
+        // ── LONG: gap and go (the session's open, read once a day) ──
+        if not gapChecked
+            gapChecked := true
+            if showGap and not fGap and not na(rthOpen) and not na(pdC1) and not na(pwH) and not na(pwL)
+                float gapLine = na
+                if rthOpen > pwH and pdC1 < pwH and rthOpen <= pwH * 1.01
+                    gapLine := pwH
+                else if rthOpen > pwL and pdC1 < pwL and rthOpen <= pwL * 1.01
+                    gapLine := pwL
+                if not na(gapLine)
+                    fGap := true
+                    label.new(bar_index - 1, l1, "GAP AND GO " + str.tostring(gapLine, format.mintick), style = label.style_label_up, color = c_long, textcolor = color.white, size = size.small)
+                    alert("LONG GAP AND GO " + syminfo.ticker + " over " + str.tostring(gapLine, format.mintick))
         // ── LONG: PDH break / reclaim (close-side transitions) ──
         if c1 > pdh and not abovePDH
             if wasJudged and not everAbovePDH and showPDHBrk and not fPDHBrk
@@ -204,22 +228,11 @@ if stepNow
             fPDLRec := true
             label.new(bar_index - 1, l1, "PDL RECLAIM " + str.tostring(pdl, format.mintick), style = label.style_label_up, color = c_long, textcolor = color.white, size = size.small)
             alert("LONG PDL RECLAIM " + syminfo.ticker + " @ " + str.tostring(pdl, format.mintick))
-        // ── LONG: gap and go (the session's first bar's open) ──
-        if showGap and not fGap and not na(sessT) and t1 == sessT and not na(pwH) and not na(pwL) and not na(pdC1)
-            float gapLine = na
-            if o1 > pwH and pdC1 < pwH and o1 <= pwH * 1.01
-                gapLine := pwH
-            else if o1 > pwL and pdC1 < pwL and o1 <= pwL * 1.01
-                gapLine := pwL
-            if not na(gapLine)
-                fGap := true
-                label.new(bar_index - 1, l1, "GAP AND GO " + str.tostring(gapLine, format.mintick), style = label.style_label_up, color = c_long, textcolor = color.white, size = size.small)
-                alert("LONG GAP AND GO " + syminfo.ticker + " over " + str.tostring(gapLine, format.mintick))
         // ── LONG: 4H reclaim ──
-        if show4HRec and not f4HRec and sweptLow and c1 > p4L
+        if show4HRec and not f4HRec and sweptLow and c1 > pairL
             f4HRec := true
-            label.new(bar_index - 1, l1, "4H RECLAIM " + str.tostring(p4L, format.mintick), style = label.style_label_up, color = c_long, textcolor = color.white, size = size.small)
-            alert("LONG 4H RECLAIM " + syminfo.ticker + " @ " + str.tostring(p4L, format.mintick))
+            label.new(bar_index - 1, l1, "4H RECLAIM " + str.tostring(pairL, format.mintick), style = label.style_label_up, color = c_long, textcolor = color.white, size = size.small)
+            alert("LONG 4H RECLAIM " + syminfo.ticker + " @ " + str.tostring(pairL, format.mintick))
         // ── SHORT: PDH wick + lost ──
         if showPDHLost and not fPDHLost and pokePDH and c1 < pdh
             fPDHLost := true
@@ -235,13 +248,58 @@ if stepNow
         else if c1 >= pdl
             belowPDL := false
         // ── SHORT: 4H wick + lost ──
-        if show4HLost and not f4HLost and sweptHigh and c1 < p4H
+        if show4HLost and not f4HLost and sweptHigh and c1 < pairH
             f4HLost := true
-            label.new(bar_index - 1, h1, "4H WICK + LOST " + str.tostring(p4H, format.mintick), style = label.style_label_down, color = c_short, textcolor = color.white, size = size.small)
-            alert("SHORT 4H WICK + LOST " + syminfo.ticker + " @ " + str.tostring(p4H, format.mintick))
+            label.new(bar_index - 1, h1, "4H WICK + LOST " + str.tostring(pairH, format.mintick), style = label.style_label_down, color = c_short, textcolor = color.white, size = size.small)
+            alert("SHORT 4H WICK + LOST " + syminfo.ticker + " @ " + str.tostring(pairH, format.mintick))
         // ── SHORT: 4H break ──
-        if show4HBrk and not f4HBrk and not na(prevClose) and prevClose >= p4L and c1 < p4L
+        if show4HBrk and not f4HBrk and not na(prevClose) and prevClose >= pairL and c1 < pairL
             f4HBrk := true
-            label.new(bar_index - 1, h1, "4H BREAK " + str.tostring(p4L, format.mintick), style = label.style_label_down, color = c_short, textcolor = color.white, size = size.small)
-            alert("SHORT 4H BREAK " + syminfo.ticker + " @ " + str.tostring(p4L, format.mintick))
+            label.new(bar_index - 1, h1, "4H BREAK " + str.tostring(pairL, format.mintick), style = label.style_label_down, color = c_short, textcolor = color.white, size = size.small)
+            alert("SHORT 4H BREAK " + syminfo.ticker + " @ " + str.tostring(pairL, format.mintick))
         prevClose := c1
+        // the window rolls AFTER judging — the bar that completes a 4H
+        // candle is judged against the pair it traded in, then the pair
+        // moves to that candle and the window machines reset.
+        if not na(formT) and formT != curFormT
+            curFormT := formT
+            pairH := pairF_H
+            pairL := pairF_L
+            sweptLow := false
+            sweptHigh := false
+            f4HRec := false
+            f4HLost := false
+            f4HBrk := false
+
+// ── level lines — rebuilt on the last bar (delete-then-redraw, the house pattern) ──
+var line[]  _ln = array.new_line()
+var label[] _lb = array.new_label()
+if bar_index == last_bar_index
+    if array.size(_ln) > 0
+        for i = 0 to array.size(_ln) - 1
+            line.delete(array.get(_ln, i))
+        array.clear(_ln)
+    if array.size(_lb) > 0
+        for i = 0 to array.size(_lb) - 1
+            label.delete(array.get(_lb, i))
+        array.clear(_lb)
+    int tFrom = time - 3 * 86400 * 1000
+    int tTo = time_close + 4 * 3600 * 1000
+    if showPair and not na(pairF_H)
+        array.push(_ln, line.new(tFrom, pairF_H, tTo, pairF_H, xloc = xloc.bar_time, color = c_pairH, width = 2))
+        array.push(_lb, label.new(tTo, pairF_H, "4H HIGH " + str.tostring(pairF_H, format.mintick), xloc = xloc.bar_time, style = label.style_label_left, color = c_pairH, textcolor = f_txtcol(c_pairH), size = size.small))
+    if showPair and not na(pairF_L)
+        array.push(_ln, line.new(tFrom, pairF_L, tTo, pairF_L, xloc = xloc.bar_time, color = c_pairL, width = 2))
+        array.push(_lb, label.new(tTo, pairF_L, "4H LOW " + str.tostring(pairF_L, format.mintick), xloc = xloc.bar_time, style = label.style_label_left, color = c_pairL, textcolor = f_txtcol(c_pairL), size = size.small))
+    if showPD and not na(pdh)
+        array.push(_ln, line.new(tFrom, pdh, tTo, pdh, xloc = xloc.bar_time, color = c_pdh, width = 2, style = line.style_dotted))
+        array.push(_lb, label.new(tTo, pdh, "PDH " + str.tostring(pdh, format.mintick), xloc = xloc.bar_time, style = label.style_label_left, color = c_pdh, textcolor = f_txtcol(c_pdh), size = size.small))
+    if showPD and not na(pdl)
+        array.push(_ln, line.new(tFrom, pdl, tTo, pdl, xloc = xloc.bar_time, color = c_pdl, width = 2, style = line.style_dotted))
+        array.push(_lb, label.new(tTo, pdl, "PDL " + str.tostring(pdl, format.mintick), xloc = xloc.bar_time, style = label.style_label_left, color = c_pdl, textcolor = f_txtcol(c_pdl), size = size.small))
+    if showPW and not na(pwH)
+        array.push(_ln, line.new(tFrom, pwH, tTo, pwH, xloc = xloc.bar_time, color = c_pwh, width = 2, style = line.style_dotted))
+        array.push(_lb, label.new(tTo, pwH, "PWH " + str.tostring(pwH, format.mintick), xloc = xloc.bar_time, style = label.style_label_left, color = c_pwh, textcolor = f_txtcol(c_pwh), size = size.small))
+    if showPW and not na(pwL)
+        array.push(_ln, line.new(tFrom, pwL, tTo, pwL, xloc = xloc.bar_time, color = c_pwl, width = 2, style = line.style_dotted))
+        array.push(_lb, label.new(tTo, pwL, "PWL " + str.tostring(pwL, format.mintick), xloc = xloc.bar_time, style = label.style_label_left, color = c_pwl, textcolor = f_txtcol(c_pwl), size = size.small))
