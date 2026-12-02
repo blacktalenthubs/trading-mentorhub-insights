@@ -1,13 +1,15 @@
 //@version=5
-// PWH / PWL · LAST 5 WEEKS v2026.12.02.2
+// PWH / PWL · LAST 5 WEEKS v2026.12.02.3
 // The last 5 completed weeks' HIGH, LOW and CLOSE (PWH / PWL / PWC, then -2 … -5), each drawn
 // as ONE flat horizontal line anchored on the last bar — the proximity-pine pattern: every tag
 // sits in the SAME column to the right of the last bar, tags fan apart when levels stack, and
 // each line is role-coloured by where price is NOW (green ▲ = support, red ▼ = resistance).
+// CONFLUENCE: levels within ± the merge % of each other fuse into ONE thicker line whose tag
+// names every member + a ·×N count ("PWH + PWC-2 ·×2"), anchored on the member nearest price.
 // Levels come from the regular session only (same RTH convention as Rumi Signals), settled
 // [1]…[5] + lookahead_on, non-repainting, identical on any chart timeframe.
 // Every week's High / Low / Close can be unchecked on its own. Built for day-trade backtesting.
-indicator("PWH / PWL · Last 5 Weeks v2026.12.02.2", overlay = true, max_bars_back = 500, max_lines_count = 50, max_labels_count = 50)
+indicator("PWH / PWL · Last 5 Weeks v2026.12.02.3", overlay = true, max_bars_back = 500, max_lines_count = 50, max_labels_count = 50)
 
 // ── Style (the proximity-pine draw pattern) ──
 gV        = "Style"
@@ -20,6 +22,7 @@ showLbl   = input.bool(true, "Show tags", group = gV)
 labelX    = input.int(8, "Tag column — bars right of the last bar", group = gV, minval = 2, maxval = 40)
 lblGap    = input.float(0.5, "Fan tags apart when levels are within ± % of each other", group = gV, minval = 0.05, maxval = 5, step = 0.05) / 100.0
 lblStep   = input.int(4, "  Fan step (bars per collision)", group = gV, minval = 1, maxval = 40)
+confPct   = input.float(0.4, "Confluence — merge levels within ± % into one", group = gV, minval = 0.05, maxval = 3, step = 0.05) / 100.0
 
 // ── Per-week toggles — uncheck any High / Low / Close ──
 gW1 = "Last week"
@@ -48,9 +51,11 @@ rthTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
 [wH1, wL1, wC1, wH2, wL2, wC2, wH3, wL3, wC3, wH4, wL4, wC4, wH5, wL5, wC5] = request.security(rthTkr, "W", [high[1], low[1], close[1], high[2], low[2], close[2], high[3], low[3], close[3], high[4], low[4], close[4], high[5], low[5], close[5]], lookahead = barmerge.lookahead_on)
 
 // ── Draw — flat lines off the last bar, all tags in one right-hand column (proximity pattern) ──
-var line[]  _ln = array.new_line()
-var label[] _lb = array.new_label()
-var float[] _drawnY = array.new_float()   // prices already tagged this bar (collision fan)
+var line[]   _ln = array.new_line()
+var label[]  _lb = array.new_label()
+var float[]  _cv = array.new_float()      // candidates (enabled levels only)
+var string[] _cn = array.new_string()
+var float[]  _drawnY = array.new_float()  // prices already tagged this bar (collision fan)
 f_xoff(float price) =>
     _cnt = 0
     if array.size(_drawnY) > 0
@@ -59,14 +64,17 @@ f_xoff(float price) =>
                 _cnt := _cnt + 1
     array.push(_drawnY, price)
     labelX + math.min(_cnt, 6) * lblStep
-f_draw(float lvl, string nm, bool show) =>
-    if show and not na(lvl) and lvl > 0
-        sup = close > lvl
-        col = sup ? supCol : resCol
-        _xo = f_xoff(lvl)
-        array.push(_ln, line.new(bar_index - lineLen, lvl, bar_index + _xo, lvl, color = col, width = wLine, extend = extendAll ? extend.both : extend.none))
-        if showLbl
-            array.push(_lb, label.new(bar_index + _xo, lvl, nm + (sup ? "  ▲ " : "  ▼ ") + str.tostring(lvl, format.mintick), style = label.style_label_left, color = col, textcolor = color.white, size = size.small))
+f_draw(float lvl, string nm, int w) =>
+    sup = close > lvl
+    col = sup ? supCol : resCol
+    _xo = f_xoff(lvl)
+    array.push(_ln, line.new(bar_index - lineLen, lvl, bar_index + _xo, lvl, color = col, width = w, extend = extendAll ? extend.both : extend.none))
+    if showLbl
+        array.push(_lb, label.new(bar_index + _xo, lvl, nm + (sup ? "  ▲ " : "  ▼ ") + str.tostring(lvl, format.mintick), style = label.style_label_left, color = col, textcolor = color.white, size = size.small))
+f_cand(float v, string nm, bool show) =>
+    if show and not na(v) and v > 0
+        array.push(_cv, v)
+        array.push(_cn, nm)
 
 if barstate.islast
     for _l in _ln
@@ -75,19 +83,46 @@ if barstate.islast
         label.delete(_b)
     array.clear(_ln)
     array.clear(_lb)
+    array.clear(_cv)
+    array.clear(_cn)
     array.clear(_drawnY)
-    f_draw(wH1, "PWH", s1H)
-    f_draw(wL1, "PWL", s1L)
-    f_draw(wC1, "PWC", s1C)
-    f_draw(wH2, "PWH-2", s2H)
-    f_draw(wL2, "PWL-2", s2L)
-    f_draw(wC2, "PWC-2", s2C)
-    f_draw(wH3, "PWH-3", s3H)
-    f_draw(wL3, "PWL-3", s3L)
-    f_draw(wC3, "PWC-3", s3C)
-    f_draw(wH4, "PWH-4", s4H)
-    f_draw(wL4, "PWL-4", s4L)
-    f_draw(wC4, "PWC-4", s4C)
-    f_draw(wH5, "PWH-5", s5H)
-    f_draw(wL5, "PWL-5", s5L)
-    f_draw(wC5, "PWC-5", s5C)
+    f_cand(wH1, "PWH", s1H)
+    f_cand(wL1, "PWL", s1L)
+    f_cand(wC1, "PWC", s1C)
+    f_cand(wH2, "PWH-2", s2H)
+    f_cand(wL2, "PWL-2", s2L)
+    f_cand(wC2, "PWC-2", s2C)
+    f_cand(wH3, "PWH-3", s3H)
+    f_cand(wL3, "PWL-3", s3L)
+    f_cand(wC3, "PWC-3", s3C)
+    f_cand(wH4, "PWH-4", s4H)
+    f_cand(wL4, "PWL-4", s4L)
+    f_cand(wC4, "PWC-4", s4C)
+    f_cand(wH5, "PWH-5", s5H)
+    f_cand(wL5, "PWL-5", s5L)
+    f_cand(wC5, "PWC-5", s5C)
+    // ── CONFLUENCE — group levels within confPct of the cluster's first member into ONE thicker
+    //    line naming every member; the line sits on the REAL member nearest price, never an average. ──
+    if array.size(_cv) > 0
+        _used = array.new_bool(array.size(_cv), false)
+        for _i = 0 to array.size(_cv) - 1
+            if not array.get(_used, _i)
+                vi     = array.get(_cv, _i)
+                nm     = array.get(_cn, _i)
+                cnt    = 1
+                _near  = vi
+                _nearD = math.abs(close - vi)
+                array.set(_used, _i, true)
+                if _i < array.size(_cv) - 1
+                    for _j = _i + 1 to array.size(_cv) - 1
+                        if not array.get(_used, _j)
+                            _vj = array.get(_cv, _j)
+                            if math.abs(_vj - vi) / vi <= confPct
+                                nm  := nm + " + " + array.get(_cn, _j)
+                                cnt := cnt + 1
+                                if math.abs(close - _vj) < _nearD
+                                    _near  := _vj
+                                    _nearD := math.abs(close - _vj)
+                                array.set(_used, _j, true)
+                base = cnt > 1 ? nm + "  ·×" + str.tostring(cnt) : nm
+                f_draw(_near, base, cnt > 1 ? wLine + 2 : wLine)
