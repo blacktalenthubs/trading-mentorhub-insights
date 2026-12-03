@@ -7,8 +7,11 @@
 // within the confluence % share ONE combined tag naming all of them, instead of stacking.
 // + PROXIMITY: flat lines farther than the proximity % from price are not drawn at all, so a
 // distant line (e.g. the 200 SMA in a strong uptrend) can't stretch the chart's price scale.
-// v2026.12.02.1 — added PDH/PDL, PWH/PWL, PMH/PML level lines (RTH, last completed period).
-indicator("TBA-signals · flat SMA v2026.12.02.1", overlay=true, max_bars_back=500, max_lines_count=40, max_labels_count=40)
+// v2026.12.02.2 — ONE geometry for every line in the script: same length (flatLen), one tag column
+// (flatTagOff), every tag sitting ON its own line — no vertical nudge, no separate SMA column;
+// a merged SMA tag anchors on the cluster member nearest price. (v2026.12.02.1 added the
+// PDH/PDL, PWH/PWL, PMH/PML level lines, RTH, last completed period.)
+indicator("TBA-signals · flat SMA v2026.12.02.2", overlay=true, max_bars_back=500, max_lines_count=40, max_labels_count=40)
 
 g1 = "Swings"
 pivLen  = input.int(5, "Swing pivot length", minval=2, group=g1)
@@ -212,11 +215,10 @@ avwapRV = emaLock ? request.security(syminfo.tickerid, emaTf, f_avwapR()[1], loo
 //    (locked to emaTf when emaLock is on), extended across the chart, instead of sloping MA curves.
 //    Read them like levels: a flat line + a right-side value tag. The 200 stays dotted. ──
 gFlat    = "Flat SMA lines"
-flatLen  = input.int(120, "Line length (bars back)", minval = 10, maxval = 500, group = gFlat)
-flatFull = input.bool(true, "Extend across the whole chart", group = gFlat, tooltip = "ON = each line runs edge-to-edge; OFF = only the fixed bars-back length.")
+flatLen  = input.int(120, "Line length (bars back — ALL lines)", minval = 10, maxval = 500, group = gFlat)
+flatFull = input.bool(true, "Extend across the whole chart", group = gFlat, tooltip = "ON = every line runs edge-to-edge; OFF = every line is exactly the bars-back length above.")
 flatTag  = input.bool(true, "Show value tags", group = gFlat, tooltip = "The right-side SMA name + value label. Uncheck to keep just the lines.")
-flatTagOff = input.int(16, "Tag column offset (bars right)", minval = 0, maxval = 120, group = gFlat, tooltip = "Push the SMA value tags into their OWN column, right of the TBA / support / resistance tags, so a confluence doesn't stack them on top of each other.")
-flatTagGap = input.float(0.35, "De-overlap tags within (%)", minval = 0.0, maxval = 2.0, step = 0.05, group = gFlat, tooltip = "When two SMA tags sit closer than this % of price, nudge them apart vertically so both read. The LINE stays on its true value.") / 100.0
+flatTagOff = input.int(16, "Tag column offset (bars right)", minval = 0, maxval = 120, group = gFlat, tooltip = "The ONE tag column for EVERY line in this script — the flat SMAs, the AVWAPs and all the level lines below end here, and every tag sits here, on its own line.")
 confPct = input.float(0.5, "Confluence: merge tags within (%)", minval = 0.0, maxval = 2.0, step = 0.05, group = gFlat, tooltip = "Flat lines (SMAs + anchored VWAPs) whose values sit within this % of each other are a CONFLUENCE: they share ONE combined tag naming all of them (e.g. 'SMA 50 + AVWAP  344.92-346.88') instead of tags covering each other. Membership is measured from the cluster's lowest line. 0 = never merge; tags then only nudge apart.") / 100.0
 proxPct = input.float(5.0, "Proximity: show lines within (%) of price", minval = 0.0, maxval = 50.0, step = 0.5, group = gFlat, tooltip = "Flat lines (SMAs + anchored VWAPs) farther than this % from the current price are NOT drawn — a far-away line (e.g. the 200 SMA in a strong uptrend) otherwise stretches the chart's price scale and compresses the candles. A hidden line returns on its own when price moves back within range. 0 = show every line.") / 100.0
 // Proximity gate for the flat lines: drawn (and tagged) only when within proxPct of price.
@@ -239,8 +241,8 @@ if barstate.islast
     _sn = array.from("SMA 8", "SMA 21", "SMA 50", "SMA 100", "SMA 150", "SMA 200")
     _sl = array.from(slp8, slp21, slp50, slp100, slp150, slp200)   // slope sign → ▲ rising / ▼ falling
     _xL = bar_index - flatLen
-    _xR = bar_index + 6
-    _x2 = flatTag ? _xR + flatTagOff : _xR   // reach the tag column so the line connects to its label
+    _xR = bar_index + flatTagOff   // the ONE tag column — every line in the script ends here
+    _x2 = _xR
     // 1) lines — always on their TRUE value
     for _i = 0 to 5
         _v = array.get(_sv, _i)
@@ -263,7 +265,8 @@ if barstate.islast
     //    value shown as the cluster's low-high range, tag anchored at the cluster's centre)
     //    instead of tags covering each other. Single
     //    lines keep the classic tag (SMA name + slope arrow + value). Lines always stay on their
-    //    TRUE value; distinct tags nudge apart vertically by flatTagGap so they never stack.
+    //    TRUE value and every tag sits ON its line at that value (a merged tag anchors on the
+    //    cluster member nearest price); all tags share the one column at flatTagOff.
     if flatTag
         _tv = array.new_float()
         _tn = array.new_string()
@@ -290,14 +293,14 @@ if barstate.islast
                 array.push(_ta, "")
         if array.size(_tv) > 0
             _ord  = array.sort_indices(_tv, order.ascending)
-            _tagX = _xR + flatTagOff
-            _gap  = close * flatTagGap
-            float _lastY = na
+            _tagX = _xR
             int _k = 0
             while _k < array.size(_ord)
                 _p0   = array.get(_ord, _k)
                 _base = array.get(_tv, _p0)
                 _hi   = _base
+                _near = _base
+                _nearD = math.abs(close - _base)
                 _txt  = array.get(_tn, _p0)
                 _col  = array.get(_tc, _p0)
                 _arrT = array.get(_ta, _p0)
@@ -308,15 +311,15 @@ if barstate.islast
                     if confPct > 0 and _base > 0 and math.abs(_vm / _base - 1) <= confPct
                         _txt  := _txt + " + " + array.get(_tn, _pm)
                         _hi   := _vm
+                        if math.abs(close - _vm) < _nearD
+                            _near  := _vm
+                            _nearD := math.abs(close - _vm)
                         _arrT := ""
                         _m    += 1
                     else
                         break
                 _valTxt = _hi > _base ? str.tostring(_base, format.mintick) + "-" + str.tostring(_hi, format.mintick) : str.tostring(_base, format.mintick)
-                _ly = _hi > _base ? (_base + _hi) / 2 : _base   // a merged tag sits at its cluster's CENTRE, so every member line is near its tag
-                if flatTagGap > 0 and not na(_lastY) and _ly < _lastY + _gap
-                    _ly := _lastY + _gap
-                _lastY := _ly
+                _ly = _near   // the tag sits ON a real line — the cluster member nearest price
                 array.push(_smaLb, label.new(_tagX, _ly, _txt + _arrT + "  " + _valTxt, style = label.style_label_left, color = color.new(_col, 0), textcolor = f_txtcol(_col), size = size.small))
                 _k := _m
 
@@ -807,9 +810,9 @@ shPml = input.bool(true, "PML", inline = "L13", group = gLn)
 cPml = input.color(#607D8B, "", inline = "L13", group = gLn)
 wPml = input.int(1, "w", minval = 1, maxval = 6, inline = "L13", group = gLn)
 yPml = input.string("dotted", "", options = ["solid", "dashed", "dotted"], inline = "L13", group = gLn)
-// Shared extent so every level draws the SAME length (left lookback + right extension, in bars).
-lnBack = input.int(60, "Line length ← bars", minval = 5, maxval = 300, inline = "LX", group = gLn)
-lnFwd  = input.int(3, "→ bars", minval = 0, maxval = 100, inline = "LX", group = gLn)
+// Shared extent — these level lines use the SAME length and tag column as the flat SMA lines
+// above (flatLen bars back, ending at bar_index + flatTagOff), so every line in the script is
+// the same length and every tag sits in the one column, on its line.
 
 // ── Weekly SMAs — locked to the WEEKLY timeframe, so they show on any chart TF (catches the
 // strong-trend names that ride the weekly 8 and never dip to the 20, e.g. today's SPY). ──
@@ -878,51 +881,51 @@ if barstate.islast
     label.delete(pmhLb)
     label.delete(pmlLb)
     // Locked levels are horizontal; every line shares ONE extent so they all draw equal length.
-    xL = bar_index - lnBack
-    xR = bar_index + lnFwd
+    xL = bar_index - flatLen
+    xR = bar_index + flatTagOff
     if La and shTba
-        tbaLn := line.new(xL, Ltba, xR, Ltba, color=cTba, width=wTba, style=f_lstyle(yTba))
+        tbaLn := line.new(xL, Ltba, xR, Ltba, color=cTba, width=wTba, style=f_lstyle(yTba), extend = flatFull ? extend.left : extend.none)
         tbaLb := label.new(xR, Ltba, "TBA " + str.tostring(Ltba, format.mintick), style=label.style_label_left, color=cTba, textcolor=color.black, size=size.small)
     if La and shStp
-        stpLn := line.new(xL, Lstop, xR, Lstop, color=cStp, width=wStp, style=f_lstyle(yStp))
+        stpLn := line.new(xL, Lstop, xR, Lstop, color=cStp, width=wStp, style=f_lstyle(yStp), extend = flatFull ? extend.left : extend.none)
         stpLb := label.new(xR, Lstop, "Stop " + str.tostring(Lstop, format.mintick), style=label.style_label_left, color=cStp, textcolor=color.white, size=size.small)
     if LinOK and shInn
-        inLn := line.new(xL, LinC, xR, LinC, color=cInn, width=wInn, style=f_lstyle(yInn))
+        inLn := line.new(xL, LinC, xR, LinC, color=cInn, width=wInn, style=f_lstyle(yInn), extend = flatFull ? extend.left : extend.none)
         inLb := label.new(xR, LinC, "Inner TBA " + str.tostring(LinC, format.mintick), style=label.style_label_left, color=cInn, textcolor=color.black, size=size.small)
     // When support coincides with the TBA (within 0.5%) and the TBA is drawn, show the TBA only.
     _supDup = La and shTba and not na(Ltba) and not na(LsupL) and math.abs(LsupL / Ltba - 1) <= 0.005
     if shSup and not na(LsupL) and not _supDup
-        supLn := line.new(xL, LsupL, xR, LsupL, color=cSup, width=wSup, style=f_lstyle(ySup))
+        supLn := line.new(xL, LsupL, xR, LsupL, color=cSup, width=wSup, style=f_lstyle(ySup), extend = flatFull ? extend.left : extend.none)
         supLb := label.new(xR, LsupL, "Support " + str.tostring(LsupL, format.mintick), style=label.style_label_left, color=cSup, textcolor=color.black, size=size.small)
     if shRec and not na(LrecL) and (na(LsupL) or math.abs(LrecL / LsupL - 1) > 0.005)
-        recLn := line.new(xL, LrecL, xR, LrecL, color=cRec, width=wRec, style=f_lstyle(yRec))
+        recLn := line.new(xL, LrecL, xR, LrecL, color=cRec, width=wRec, style=f_lstyle(yRec), extend = flatFull ? extend.left : extend.none)
         recLb := label.new(xR, LrecL, "Recent low " + str.tostring(LrecL, format.mintick), style=label.style_label_left, color=cRec, textcolor=color.black, size=size.small)
     // When resistance coincides with the TBA (within 0.5%) and the TBA is drawn, show the TBA only.
     _resDup = La and shTba and not na(Ltba) and not na(LresL) and math.abs(LresL / Ltba - 1) <= 0.005
     if shRes and not na(LresL) and not _resDup
-        resLn := line.new(xL, LresL, xR, LresL, color=cRes, width=wRes, style=f_lstyle(yRes))
+        resLn := line.new(xL, LresL, xR, LresL, color=cRes, width=wRes, style=f_lstyle(yRes), extend = flatFull ? extend.left : extend.none)
         resLb := label.new(xR, LresL, "Resistance " + str.tostring(LresL, format.mintick), style=label.style_label_left, color=cRes, textcolor=color.white, size=size.small)
     if shOpn and not na(Lopen)
-        opnLn := line.new(xL, Lopen, xR, Lopen, color=cOpn, width=wOpn, style=f_lstyle(yOpn))
+        opnLn := line.new(xL, Lopen, xR, Lopen, color=cOpn, width=wOpn, style=f_lstyle(yOpn), extend = flatFull ? extend.left : extend.none)
         _openLoc = f_openLoc(Lopen, sma8v, sma21v, sma50v, sma200v)
         opnLb := label.new(xR, Lopen, "Open " + str.tostring(Lopen, format.mintick) + (_openLoc == "" ? "" : "  · " + _openLoc), style=label.style_label_left, color=cOpn, textcolor=color.black, size=size.small)
     if shPdh and not na(pdhV)
-        pdhLn := line.new(xL, pdhV, xR, pdhV, color=cPdh, width=wPdh, style=f_lstyle(yPdh))
+        pdhLn := line.new(xL, pdhV, xR, pdhV, color=cPdh, width=wPdh, style=f_lstyle(yPdh), extend = flatFull ? extend.left : extend.none)
         pdhLb := label.new(xR, pdhV, "PDH " + str.tostring(pdhV, format.mintick), style=label.style_label_left, color=cPdh, textcolor=f_txtcol(cPdh), size=size.small)
     if shPdl and not na(pdlV)
-        pdlLn := line.new(xL, pdlV, xR, pdlV, color=cPdl, width=wPdl, style=f_lstyle(yPdl))
+        pdlLn := line.new(xL, pdlV, xR, pdlV, color=cPdl, width=wPdl, style=f_lstyle(yPdl), extend = flatFull ? extend.left : extend.none)
         pdlLb := label.new(xR, pdlV, "PDL " + str.tostring(pdlV, format.mintick), style=label.style_label_left, color=cPdl, textcolor=f_txtcol(cPdl), size=size.small)
     if shPwh and not na(pwhV)
-        pwhLn := line.new(xL, pwhV, xR, pwhV, color=cPwh, width=wPwh, style=f_lstyle(yPwh))
+        pwhLn := line.new(xL, pwhV, xR, pwhV, color=cPwh, width=wPwh, style=f_lstyle(yPwh), extend = flatFull ? extend.left : extend.none)
         pwhLb := label.new(xR, pwhV, "PWH " + str.tostring(pwhV, format.mintick), style=label.style_label_left, color=cPwh, textcolor=f_txtcol(cPwh), size=size.small)
     if shPwl and not na(pwlV)
-        pwlLn := line.new(xL, pwlV, xR, pwlV, color=cPwl, width=wPwl, style=f_lstyle(yPwl))
+        pwlLn := line.new(xL, pwlV, xR, pwlV, color=cPwl, width=wPwl, style=f_lstyle(yPwl), extend = flatFull ? extend.left : extend.none)
         pwlLb := label.new(xR, pwlV, "PWL " + str.tostring(pwlV, format.mintick), style=label.style_label_left, color=cPwl, textcolor=f_txtcol(cPwl), size=size.small)
     if shPmh and not na(pmhV)
-        pmhLn := line.new(xL, pmhV, xR, pmhV, color=cPmh, width=wPmh, style=f_lstyle(yPmh))
+        pmhLn := line.new(xL, pmhV, xR, pmhV, color=cPmh, width=wPmh, style=f_lstyle(yPmh), extend = flatFull ? extend.left : extend.none)
         pmhLb := label.new(xR, pmhV, "PMH " + str.tostring(pmhV, format.mintick), style=label.style_label_left, color=cPmh, textcolor=f_txtcol(cPmh), size=size.small)
     if shPml and not na(pmlV)
-        pmlLn := line.new(xL, pmlV, xR, pmlV, color=cPml, width=wPml, style=f_lstyle(yPml))
+        pmlLn := line.new(xL, pmlV, xR, pmlV, color=cPml, width=wPml, style=f_lstyle(yPml), extend = flatFull ? extend.left : extend.none)
         pmlLb := label.new(xR, pmlV, "PML " + str.tostring(pmlV, format.mintick), style=label.style_label_left, color=cPml, textcolor=f_txtcol(cPml), size=size.small)
 
 // ── Volume ratio (Zanger-style, time-of-day projection) — DAILY CHART ONLY ──
