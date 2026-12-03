@@ -1,5 +1,8 @@
 //@version=5
-// TBA Patterns + Anchored VWAP — v2026.11.23.4
+// TBA Patterns + Anchored VWAP — v2026.12.02.1
+// v2026.12.02.1 — added the 250 SMA to the SMA set (now 5 / 8 / 20 / 50 / 200 / 250),
+// with the same treatment as the 200: own toggle (on by default), own colour, width-4
+// plot, and it follows the EMA/MA timeframe lock like the rest of the set.
 // v2026.11.23.4 — the Day and Structure rows now use Victor's simple
 // rule (2026-11-23): the open vs yesterday's high/low. Open inside
 // yesterday's range = range day, no direction yet; open above PDH =
@@ -30,7 +33,7 @@
 // v2026.10.28.1 — added the SMA support webhook family (8/21/50 daily SMA
 // support, rules swing_sma<N>_support) next to the TBA breakout hook, for
 // Victor's Pine-vs-scanner evaluation. No dedup in the Pine by design.
-indicator("TBA Patterns + Anchored VWAP v2026.11.23.4", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
+indicator("TBA Patterns + Anchored VWAP v2026.12.02.1", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
 
 g1 = "Swings"
 pivLen  = input.int(5, "Swing pivot length", minval=2, group=g1)
@@ -130,17 +133,19 @@ colE50   = input.color(color.green,  "50",  inline="ec", group=gE)
 colE100  = input.color(#F57F17,      "100", inline="ec", group=gE)
 colE200  = input.color(color.black,  "200E",inline="ec", group=gE)
 
-gS = "SMAs (5 / 8 / 20 / 50 / 200)"
+gS = "SMAs (5 / 8 / 20 / 50 / 200 / 250)"
 showS5   = input.bool(false, "5 SMA",  inline="s",  group=gS)
 showS8   = input.bool(false, "8 SMA",   inline="s",  group=gS)
 showS20  = input.bool(true, "20 SMA",  inline="s",  group=gS)
 showS50  = input.bool(true, "50 SMA",  inline="s",  group=gS)
 showS200 = input.bool(true, "200 SMA", inline="s",  group=gS)
+showS250 = input.bool(true, "250 SMA", inline="s",  group=gS)
 colS5    = input.color(#EC407A, "5",   inline="sc", group=gS)
 colS8    = input.color(#26A69A, "8",   inline="sc", group=gS)
 colS20   = input.color(#9C27B0, "20",  inline="sc", group=gS)
 colS50   = input.color(#FFEB3B, "50",  inline="sc", group=gS)
 colS200  = input.color(#FF0000, "200", inline="sc", group=gS)
+colS250  = input.color(#90A4AE, "250", inline="sc", group=gS)
 
 gLk = "Lock levels to a timeframe"
 lockLevels = input.bool(true, "Lock TBA / stop / support / resistance to a fixed timeframe", group=gLk, tooltip="ON = the pattern levels are computed on the timeframe below and stay put on any chart TF (so a 15m chart still shows the DAILY levels). The current forming HTF bar updates live.")
@@ -180,17 +185,19 @@ sma8v   = f_sma(8)
 sma20v  = f_sma(20)
 sma50v  = f_sma(50)
 sma200v = f_sma(200)
+sma250v = f_sma(250)
 plot(showE8   ? ema8   : na, "8 EMA",   color=color.new(colE8, 0),   linewidth=1)
 plot(showE21  ? ema21  : na, "21 EMA",  color=color.new(colE21, 0),  linewidth=1)
 plot(showE50  ? ema50  : na, "50 EMA",  color=color.new(colE50, 0),  linewidth=2)
 plot(showE100 ? ema100 : na, "100 EMA", color=color.new(colE100, 0), linewidth=2)
 plot(showE200 ? ema200 : na, "200 EMA", color=color.new(colE200, 0), linewidth=2)
-// SMAs 5 / 8 / 20 / 50 / 200 — structural levels (match the scanner). Same lock as the EMAs (emaLock).
+// SMAs 5 / 8 / 20 / 50 / 200 / 250 — structural levels (match the scanner). Same lock as the EMAs (emaLock).
 plot(showS5   ? sma5v   : na, "5 SMA",   color=color.new(colS5, 0),   linewidth=1)
 plot(showS8   ? sma8v   : na, "8 SMA",   color=color.new(colS8, 0),   linewidth=1)
 plot(showS20  ? sma20v  : na, "20 SMA",  color=color.new(colS20, 0),  linewidth=4)
 plot(showS50  ? sma50v  : na, "50 SMA",  color=color.new(colS50, 0),  linewidth=4)
 plot(showS200 ? sma200v : na, "200 SMA", color=color.new(colS200, 0), linewidth=4)
+plot(showS250 ? sma250v : na, "250 SMA", color=color.new(colS250, 0), linewidth=4)
 
 // Confirmed swing highs / lows
 var shP = array.new_float()
