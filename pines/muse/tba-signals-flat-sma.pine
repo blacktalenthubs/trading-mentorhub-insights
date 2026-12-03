@@ -7,12 +7,16 @@
 // within the confluence % share ONE combined tag naming all of them, instead of stacking.
 // + PROXIMITY: flat lines farther than the proximity % from price are not drawn at all, so a
 // distant line (e.g. the 200 SMA in a strong uptrend) can't stretch the chart's price scale.
+// v2026.12.02.4 — CLOSE RESET (Victor): once a period bar closes — the day at 3:00 PM CT —
+// the just-finished period becomes the reference, so after the close PDH/PDL show TODAY'S
+// high/low instead of yesterday's; PWH/PWL roll the same way at Friday's close and PMH/PML
+// at the month's last close. While a period is still forming, the prior completed period shows.
 // v2026.12.02.3 — added the 5 SMA to the flat SMA set (now 5 / 8 / 21 / 50 / 100 / 150 / 200).
 // v2026.12.02.2 — ONE geometry for every line in the script: same length (flatLen), one tag column
 // (flatTagOff), every tag sitting ON its own line — no vertical nudge, no separate SMA column;
 // a merged SMA tag anchors on the cluster member nearest price. (v2026.12.02.1 added the
 // PDH/PDL, PWH/PWL, PMH/PML level lines, RTH, last completed period.)
-indicator("TBA-signals · flat SMA v2026.12.02.3", overlay=true, max_bars_back=500, max_lines_count=40, max_labels_count=40)
+indicator("TBA-signals · flat SMA v2026.12.02.4", overlay=true, max_bars_back=500, max_lines_count=40, max_labels_count=40)
 
 g1 = "Swings"
 pivLen  = input.int(5, "Swing pivot length", minval=2, group=g1)
@@ -692,9 +696,22 @@ Lopen = request.security(syminfo.tickerid, "D", open, lookahead=barmerge.lookahe
 // idiom from Rumi Signals): [1] + lookahead_on = the last COMPLETED period, non-repainting,
 // identical on any chart TF.
 rthTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
-[pdhV, pdlV] = request.security(rthTkr, "D", [high[1], low[1]], lookahead=barmerge.lookahead_on)
-[pwhV, pwlV] = request.security(rthTkr, "W", [high[1], low[1]], lookahead=barmerge.lookahead_on)
-[pmhV, pmlV] = request.security(rthTkr, "M", [high[1], low[1]], lookahead=barmerge.lookahead_on)
+// Each fetch carries the CURRENT period's H/L, the PRIOR period's H/L ([1]) and the current
+// bar's time_close. The selector below picks the current period once it has closed
+// (timenow >= time_close) and the prior period while it is still forming. time_close is an
+// HTF fetch (the class that reads reliably); na falls back to "still forming" → [1].
+[dH0, dL0, dH1, dL1, dTC] = request.security(rthTkr, "D", [high, low, high[1], low[1], time_close], lookahead=barmerge.lookahead_on)
+[wH0, wL0, wH1, wL1, wTC] = request.security(rthTkr, "W", [high, low, high[1], low[1], time_close], lookahead=barmerge.lookahead_on)
+[mH0, mL0, mH1, mL1, mTC] = request.security(rthTkr, "M", [high, low, high[1], low[1], time_close], lookahead=barmerge.lookahead_on)
+dDone = not na(dTC) and timenow >= dTC
+wDone = not na(wTC) and timenow >= wTC
+mDone = not na(mTC) and timenow >= mTC
+pdhV = dDone ? dH0 : dH1
+pdlV = dDone ? dL0 : dL1
+pwhV = wDone ? wH0 : wH1
+pwlV = wDone ? wL0 : wL1
+pmhV = mDone ? mH0 : mH1
+pmlV = mDone ? mL0 : mL1
 
 // Weekly 8 / 20 SMA — pulled from the WEEKLY series so they're identical on any chart TF
 // (lookahead_off = non-repainting; the forming week updates the value, like a normal MA overlay).
