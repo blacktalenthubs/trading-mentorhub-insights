@@ -1,4 +1,19 @@
 //@version=6
+// 4h-candle-close v2026.12.04.9 — SETTINGS CONSOLIDATED + RTH LINE SELF-HEALS.
+//   (1) The RTH open LINE could go stale: it was only redrawn when the chart
+//   bars crossed into the session, and on Victor's indicative feed that trigger
+//   never fired — the line sat at 560.37 (an old day's open from deep in the
+//   loaded history) while the script's data was right (today's open 734.11,
+//   the HUD bias read correctly off it). The line now tracks the fetched
+//   regular-session open directly: the moment that value steps to a new day,
+//   the line redraws itself, on any feed. (2) Settings bundled the way the
+//   chart is actually used: ALL lines (pre-RTH, prior, RTH open) live in ONE
+//   "Levels" group with plain names, the three separate label toggles became
+//   ONE "Labels on the lines" switch, and bias + range status moved into the
+//   HUD group where they belong. (3) The show switches now act instantly:
+//   unchecking one deletes its drawings, checking it redraws them from the
+//   stored levels — before, unchecking only stopped future drawings and left
+//   the old ones on the chart.
 // 4h-candle-close v2026.12.04.8 — LINES SURVIVE A REGULAR-SESSION CHART: every
 //   data fetch that feeds the levels (the pre-RTH 240 fetch, the 10m signal
 //   fetch, the HUD countdown's 240 fetch) now reads from an EXTENDED-session
@@ -133,51 +148,45 @@
 //     • Session = "Chart session" → it follows whatever session the chart is on
 //       (RTH gives 4H bars anchored to the regular-session open instead).
 //   The version is in the indicator title: if the legend doesn't read
-//   v2026.12.04.8, the chart is running an older copy.
+//   v2026.12.04.9, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-candle-close · v2026.12.04.8", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-candle-close · v2026.12.04.9", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 sessMode = input.string("24h (UTC)", "4H grid", options = ["24h (UTC)", "Chart session"], tooltip = "24h (UTC): the 4H candle is anchored to 00:00 UTC (closes at 04:00/08:00/12:00/16:00/20:00/24:00 UTC), regardless of the chart's session — matches the server-side 4H Telegram ping. Chart session: follow the chart's own session (RTH gives regular-session 4H bars).")
 alertsOn = input.bool(true,  "Fire an alert() on each 4H close", tooltip = "ON = emit one alert() the moment a 4H candle closes. Bind ONE alert on this indicator with 'Any alert() call' and point its webhook / notification wherever you want the ping.")
 
-gR = "Regular-session open marker"
-showRth  = input.bool(true,  "Draw the regular-session OPEN line", group = gR, tooltip = "One HORIZONTAL line per day at the regular session's open price (the 09:30 print), carried right across the day — so on a 24h / extended-hours chart you can read price against today's RTH open. Independent of the 4H grid above.")
-rthSess  = input.session("0930-1600", "Regular session", group = gR, tooltip = "The regular trading hours for this symbol. US equities = 0930-1600. The line is drawn at the FIRST bar of this window each day.")
-rthTz    = input.string("America/New_York", "Session timezone", group = gR, tooltip = "Timezone the regular session is defined in. US equities = America/New_York.")
-rthLabel = input.bool(true,  "Label it 'RTH'", group = gR)
-showRthArrow = input.bool(true, "Arrow on the RTH-open candle (15m & lower)", group = gR, tooltip = "A down arrow above the 09:30 candle — the first candle of the regular session. Only shown on 15-minute and finer timeframes, where that candle exists; hidden on 1h/2h/4h so it doesn't mark every day's open bar.")
-c_rth    = input.color(#42A5F5, "Open-line / arrow colour", inline = "rth", group = gR)
-styleRth = input.string("solid", "", options = ["solid", "dashed", "dotted"], inline = "rth", group = gR)
-widthRth = input.int(3, "", minval = 1, maxval = 10, inline = "rth", group = gR)
+gL = "Levels — pre-RTH range + RTH open (one bundle)"
+showPre      = input.bool(true, "Pre-RTH lines (H / L / C)", group = gL, tooltip = "The 4H candle just BEFORE the one that trades into the RTH open (the ~07:00 ET candle): its HIGH, LOW and CLOSE as horizontal levels — the range you trade the RTH-bound candle against. One per day; it rolls when the RTH-bound candle opens. Uncheck to hide the lines.")
+showPreClose = input.bool(true, "Include the pre-RTH CLOSE line", group = gL)
+showPriorPre = input.bool(true, "Prior pre-RTH lines (H / L only)", group = gL, tooltip = "When the lines roll to the new pre-RTH candle, the candle we roll FROM keeps its HIGH and LOW on the chart — the deeper range, so you can see whether today is still trading inside it. Context only: it never fires signals.")
+showRth  = input.bool(true,  "RTH open line", group = gL, tooltip = "One horizontal line at the regular session's open price (the 09:30 print), carried across the day so you read price against today's open. THIS switch is its on/off — the line is a drawing, so the chart's Style tab has no checkbox for it. Uncheck to hide it.")
+showLbls = input.bool(true, "Labels on the lines", group = gL, tooltip = "One switch for every level label: pre H / L / C, prior pre H / L and the RTH open tag.")
+lvlLblSize = input.string("Tiny", "Label size", options = ["Tiny", "Small", "Normal"], group = gL)
+c_preHi  = input.color(#EF5350, "Pre high", inline = "pre", group = gL)
+c_preLo  = input.color(#26A69A, "Pre low",  inline = "pre", group = gL)
+c_preCl  = input.color(#B0BEC5, "Pre close", inline = "pre", group = gL)
+stylePre = input.string("dashed", "Pre style / width", options = ["solid", "dashed", "dotted"], inline = "pre2", group = gL)
+widthPre = input.int(2, "", minval = 1, maxval = 10, inline = "pre2", group = gL)
+stylePrior = input.string("dotted", "Prior style / width", options = ["solid", "dashed", "dotted"], inline = "prior2", group = gL)
+widthPrior = input.int(1, "", minval = 1, maxval = 10, inline = "prior2", group = gL)
+c_rth    = input.color(#42A5F5, "RTH colour", inline = "rth", group = gL)
+styleRth = input.string("solid", "", options = ["solid", "dashed", "dotted"], inline = "rth", group = gL)
+widthRth = input.int(3, "", minval = 1, maxval = 10, inline = "rth", group = gL)
+confTol = input.float(0.15, "Confluence tolerance (%) — current vs prior level", minval = 0.0, step = 0.05, group = gL, tooltip = "When a current pre H or pre L sits within this % of the prior candle's same-side level, the shared edge is flagged as a STRONG level: the current line goes bold, its tag gains a star, and the HUD names the match.")
+showRthArrow = input.bool(true, "Arrow on the RTH-open candle (15m & lower)", group = gL, tooltip = "An up arrow under the 09:30 candle — the first candle of the regular session. Only shown on 15-minute and finer timeframes, where that candle exists; hidden on 1h/2h/4h so it doesn't mark every day's open bar.")
+rthSess  = input.session("0930-1600", "Regular session", group = gL, tooltip = "The regular trading hours for this symbol. US equities = 0930-1600.")
+rthTz    = input.string("America/New_York", "Session timezone", group = gL, tooltip = "Timezone the regular session is defined in. US equities = America/New_York.")
 
-gHud = "Countdown HUD"
-showHud = input.bool(true, "Show 4H-close countdown HUD", group = gHud, tooltip = "A corner panel counting down the time left until the current 4H candle closes, on the grid selected above (24h/UTC or chart session). Matches the server-side 4H Telegram ping when on the 24h/UTC grid.")
+gHud = "HUD — countdown, bias, range status"
+showHud = input.bool(true, "Show the HUD", group = gHud, tooltip = "A corner panel counting down the time left until the current 4H candle closes, on the grid selected above (24h/UTC or chart session), plus the bias and range-status rows below.")
 hudPos  = input.string("Top Right", "HUD position", options = ["Top Right", "Top Left", "Bottom Right", "Bottom Left", "Middle Right", "Middle Left"], group = gHud)
 hudSize = input.string("Large", "HUD text size", options = ["Tiny", "Small", "Normal", "Large", "Huge"], group = gHud)
 c_hudBg = input.color(#1E1E1E, "HUD background", inline = "hud", group = gHud)
 c_hudTx = input.color(#FFB300, "HUD countdown colour", inline = "hud", group = gHud)
-
-gB = "Bias — price vs RTH open"
-showBias = input.bool(true, "Show bull/bear bias (HUD row + line tint)", group = gB, tooltip = "Reads price against TODAY'S RTH open: BULLISH when price is above it (continuation / dip-buy bias), BEARISH below (fade bias). Adds a HUD row with the % distance and tints the RTH open line green/red by side.")
-c_bull   = input.color(#26A69A, "Bullish colour", inline = "bias", group = gB)
-c_bear   = input.color(#EF5350, "Bearish colour", inline = "bias", group = gB)
-
-gP = "Pre-RTH candle (the 4H before the 07:00 / RTH-bound candle)"
-showPre      = input.bool(true, "Mark the pre-RTH candle's HIGH & LOW", group = gP, tooltip = "The 4H candle just BEFORE the one that trades into the RTH open (the ~07:00 ET candle). Marks that prior candle's HIGH and LOW as horizontal levels — the range you trade the RTH-bound candle against. One per day; it rolls to the new prior candle each day when the 07:00 candle opens. Use an overnight / 24h chart so the pre-market candle exists.")
-showPreClose = input.bool(true, "Also mark its CLOSE", group = gP)
-showPriorPre = input.bool(true, "Keep the PRIOR pre-RTH candle's HIGH & LOW (visual only)", group = gP, tooltip = "When the lines roll to the new pre-RTH candle, the candle we roll FROM keeps its HIGH and LOW on the chart (thinner, dotted, no CLOSE line) — the deeper range, so you can see whether today is still trading inside it. Context only: it never fires signals.")
-confTol = input.float(0.15, "Confluence tolerance (%) — current vs prior level", minval = 0.0, step = 0.05, group = gP, tooltip = "When a current pre H or pre L sits within this % of the prior candle's same-side level, the shared edge is flagged as a STRONG level: the current line goes bold, its tag gains a star, and the HUD names the match.")
-priorLabel = input.bool(true, "Label the prior lines", group = gP, tooltip = "Show/hide the prior set's price tags, independent of the current set's labels.")
-stylePrior = input.string("dotted", "Prior style / width", options = ["solid", "dashed", "dotted"], inline = "prior2", group = gP)
-widthPrior = input.int(1, "", minval = 1, maxval = 10, inline = "prior2", group = gP)
-lvlLblSize = input.string("Tiny", "Level tag size", options = ["Tiny", "Small", "Normal"], group = gP, tooltip = "Size of the level price tags (pre H / pre L / pre C, prior pre H / L, RTH open).")
-preLabel     = input.bool(true, "Label them", group = gP)
-c_preHi  = input.color(#EF5350, "High", inline = "pre", group = gP)
-c_preLo  = input.color(#26A69A, "Low",  inline = "pre", group = gP)
-c_preCl  = input.color(#B0BEC5, "Close", inline = "pre", group = gP)
-stylePre = input.string("dashed", "Style / width", options = ["solid", "dashed", "dotted"], inline = "pre2", group = gP)
-widthPre = input.int(2, "", minval = 1, maxval = 10, inline = "pre2", group = gP)
-showTrend = input.bool(true, "HUD status: RANGE / BREAKING UP / DOWN (vs pre-RTH range)", group = gP, tooltip = "Adds a HUD row reading price against the pre-RTH candle's range: INSIDE it = RANGE (buy the low, sell the top); ABOVE its high = BREAKING UP; BELOW its low = BREAKING DOWN. Tells you which playbook the new candle is setting up.")
+showBias = input.bool(true, "Bias row + RTH line tint (price vs RTH open)", group = gHud, tooltip = "Reads price against TODAY'S RTH open: BULLISH when price is above it (continuation / dip-buy bias), BEARISH below (fade bias). Adds a HUD row with the % distance and tints the RTH open line green/red by side.")
+c_bull   = input.color(#26A69A, "Bullish colour", inline = "bias", group = gHud)
+c_bear   = input.color(#EF5350, "Bearish colour", inline = "bias", group = gHud)
+showTrend = input.bool(true, "Range status row (RANGE / BREAKING UP / DOWN)", group = gHud, tooltip = "Adds a HUD row reading price against the pre-RTH candle's range: INSIDE it = RANGE (buy the low, sell the top); ABOVE its high = BREAKING UP; BELOW its low = BREAKING DOWN. Tells you which playbook the new candle is setting up.")
 
 gS = "Level signals — break / reclaim / reject (10m closes)"
 showSig   = input.bool(true, "Fire break / reclaim / reject signals", group = gS, tooltip = "On each completed 10-MINUTE close, against the pre H, pre L and RTH open levels: LONG when a close breaks or reclaims ABOVE a level; SHORT when a candle rejects a level (wick above, closes back below) or loses it. One per level per cooldown — no flood per line.")
@@ -213,6 +222,40 @@ f_lblsize(string s) => s == "Small" ? size.small : s == "Normal" ? size.normal :
 // whatever session the CHART is set to — the mirror of the session.regular
 // ticker used for the RTH open below.
 extTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.extended)
+// ── Level drawing helpers (v.9) ─────────────────────────────────────
+// One drawing routine per set, shared by the roll, the self-heal and the
+// toggle-repair paths, so a line looks the same however it got drawn.
+// The functions only create and return handles — they never touch globals.
+f_drawRth(float y, bool withLbl) =>
+    line ln = line.new(bar_index - 1, y, bar_index, y, xloc = xloc.bar_index, extend = extend.left, color = c_rth, width = widthRth, style = f_lstyle(styleRth))
+    label lb = na
+    if withLbl
+        lb := label.new(bar_index, y, "RTH open " + str.tostring(y, format.mintick), xloc = xloc.bar_index, style = label.style_label_right, color = color.new(c_rth, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
+    [ln, lb]
+f_drawCur(float hi, float lo, float cl, bool withClose, bool withLbl) =>
+    line hiLn = line.new(bar_index - 1, hi, bar_index, hi, xloc = xloc.bar_index, extend = extend.left, color = c_preHi, width = widthPre, style = f_lstyle(stylePre))
+    line loLn = line.new(bar_index - 1, lo, bar_index, lo, xloc = xloc.bar_index, extend = extend.left, color = c_preLo, width = widthPre, style = f_lstyle(stylePre))
+    line clLn = na
+    if withClose and not na(cl)
+        clLn := line.new(bar_index - 1, cl, bar_index, cl, xloc = xloc.bar_index, extend = extend.left, color = c_preCl, width = widthPre, style = f_lstyle(stylePre))
+    label hiLb = na
+    label loLb = na
+    label clLb = na
+    if withLbl
+        hiLb := label.new(bar_index, hi, "pre H " + str.tostring(hi, format.mintick), xloc = xloc.bar_index, style = label.style_label_right, color = color.new(c_preHi, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
+        loLb := label.new(bar_index, lo, "pre L " + str.tostring(lo, format.mintick), xloc = xloc.bar_index, style = label.style_label_right, color = color.new(c_preLo, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
+        if withClose and not na(cl)
+            clLb := label.new(bar_index, cl, "pre C " + str.tostring(cl, format.mintick), xloc = xloc.bar_index, style = label.style_label_right, color = color.new(c_preCl, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
+    [hiLn, loLn, clLn, hiLb, loLb, clLb]
+f_drawPrior(float hi, float lo, bool withLbl) =>
+    line hiLn = line.new(bar_index - 1, hi, bar_index, hi, xloc = xloc.bar_index, extend = extend.left, color = color.new(c_preHi, 30), width = widthPrior, style = f_lstyle(stylePrior))
+    line loLn = line.new(bar_index - 1, lo, bar_index, lo, xloc = xloc.bar_index, extend = extend.left, color = color.new(c_preLo, 30), width = widthPrior, style = f_lstyle(stylePrior))
+    label hiLb = na
+    label loLb = na
+    if withLbl
+        hiLb := label.new(bar_index, hi, "prior pre H " + str.tostring(hi, format.mintick), xloc = xloc.bar_index, style = label.style_label_right, color = color.new(c_preHi, 45), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
+        loLb := label.new(bar_index, lo, "prior pre L " + str.tostring(lo, format.mintick), xloc = xloc.bar_index, style = label.style_label_right, color = color.new(c_preLo, 45), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
+    [hiLn, loLn, hiLb, loLb]
 // WHEN: the first chart bar inside the regular window (precise, no lookahead).
 bool inRth  = not na(time(timeframe.period, rthSess, rthTz))
 bool rthOpen = inRth and not inRth[1]   // first in-session bar = the RTH open candle
@@ -228,13 +271,28 @@ float rOpen = request.security(rthTkr, "D", open, lookahead = barmerge.lookahead
 var line  rthLine = na
 var label rthLbl  = na
 var float rthY    = na
-if showRth and rthOpen and not na(rOpen)
+var float rthDrawnY = na
+// The level value tracks the fetched open on EVERY bar (premarket it is the
+// prior day's open; it steps to today's at 09:30) — the bias and the signals
+// read it whether or not the line is drawn.
+if not na(rOpen)
+    rthY := rOpen
+// The DRAWING self-heals (v.9): it redraws whenever the fetched open steps to
+// a new day, instead of relying only on the chart bars' session-crossing
+// trigger — on feeds where that trigger never fires (the indicative feed) the
+// old line went stale at an old day's open. Unchecking the switch deletes the
+// line at once; checking it redraws the line at the current open.
+if not showRth and not na(rthLine)
+    line.delete(rthLine)
+    label.delete(rthLbl)
+    rthLine   := na
+    rthLbl    := na
+    rthDrawnY := na
+if showRth and not na(rOpen) and (na(rthLine) or rOpen != rthDrawnY)
     line.delete(rthLine)    // drop the previous day's line/label — keep only the latest
     label.delete(rthLbl)
-    rthY := rOpen
-    rthLine := line.new(bar_index - 1, rOpen, bar_index, rOpen, xloc = xloc.bar_index, extend = extend.left, color = c_rth, width = widthRth, style = f_lstyle(styleRth))
-    if rthLabel
-        rthLbl := label.new(bar_index, rOpen, "RTH open " + str.tostring(rOpen, format.mintick), xloc = xloc.bar_index, style = label.style_label_right, color = color.new(c_rth, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
+    [rthLine, rthLbl] = f_drawRth(rOpen, showLbls)
+    rthDrawnY := rOpen
 // The line extends LEFT (a normal full-width level) and TERMINATES on the right at
 // the current bar — never into the empty right margin. Keep its right end + tag on
 // the latest bar.
@@ -282,39 +340,100 @@ var label priorHiLb = na
 var label priorLoLb = na
 var float priorHiY = na
 var float priorLoY = na
-if showPre and newPre and not na(h4p) and not na(l4p)
-    // keep the candle we roll FROM as the prior (deeper) range — HIGH & LOW only,
-    // visual context; drawn BEFORE the current set below overwrites preHiY/preLoY
-    if showPriorPre and not na(preHiY) and not na(preLoY)
+if newPre and not na(h4p) and not na(l4p)
+    // STATE always rolls (v.9): the level values and the prior rotation update
+    // whether or not the lines are drawn — the show switches govern drawing
+    // only, so toggling a set back on midday redraws the CURRENT levels, and
+    // the signals (which read the values) never depend on a visual switch.
+    if not na(preHiY) and not na(preLoY)
+        priorHiY := preHiY
+        priorLoY := preLoY
         line.delete(priorHiLn)
         line.delete(priorLoLn)
         label.delete(priorHiLb)
         label.delete(priorLoLb)
-        priorHiY := preHiY
-        priorLoY := preLoY
-        priorHiLn := line.new(bar_index - 1, priorHiY, bar_index, priorHiY, xloc = xloc.bar_index, extend = extend.left, color = color.new(c_preHi, 30), width = widthPrior, style = f_lstyle(stylePrior))
-        priorLoLn := line.new(bar_index - 1, priorLoY, bar_index, priorLoY, xloc = xloc.bar_index, extend = extend.left, color = color.new(c_preLo, 30), width = widthPrior, style = f_lstyle(stylePrior))
-        if priorLabel
-            priorHiLb := label.new(bar_index, priorHiY, "prior pre H " + str.tostring(priorHiY, format.mintick), xloc = xloc.bar_index, style = label.style_label_right, color = color.new(c_preHi, 45), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
-            priorLoLb := label.new(bar_index, priorLoY, "prior pre L " + str.tostring(priorLoY, format.mintick), xloc = xloc.bar_index, style = label.style_label_right, color = color.new(c_preLo, 45), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
+        priorHiLn := na
+        priorLoLn := na
+        priorHiLb := na
+        priorLoLb := na
+        if showPriorPre
+            [priorHiLn, priorLoLn, priorHiLb, priorLoLb] = f_drawPrior(priorHiY, priorLoY, showLbls)
     line.delete(preHiLn)
     line.delete(preLoLn)
     line.delete(preClLn)
     label.delete(preHiLb)
     label.delete(preLoLb)
     label.delete(preClLb)
+    preHiLn := na
+    preLoLn := na
+    preClLn := na
+    preHiLb := na
+    preLoLb := na
+    preClLb := na
     preHiY := h4p
     preLoY := l4p
     preClY := c4p
-    preHiLn := line.new(bar_index - 1, h4p, bar_index, h4p, xloc = xloc.bar_index, extend = extend.left, color = c_preHi, width = widthPre, style = f_lstyle(stylePre))
-    preLoLn := line.new(bar_index - 1, l4p, bar_index, l4p, xloc = xloc.bar_index, extend = extend.left, color = c_preLo, width = widthPre, style = f_lstyle(stylePre))
-    if showPreClose and not na(c4p)
-        preClLn := line.new(bar_index - 1, c4p, bar_index, c4p, xloc = xloc.bar_index, extend = extend.left, color = c_preCl, width = widthPre, style = f_lstyle(stylePre))
-    if preLabel
-        preHiLb := label.new(bar_index, h4p, "pre H " + str.tostring(h4p, format.mintick), xloc = xloc.bar_index, style = label.style_label_right, color = color.new(c_preHi, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
-        preLoLb := label.new(bar_index, l4p, "pre L " + str.tostring(l4p, format.mintick), xloc = xloc.bar_index, style = label.style_label_right, color = color.new(c_preLo, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
-        if showPreClose and not na(c4p)
-            preClLb := label.new(bar_index, c4p, "pre C " + str.tostring(c4p, format.mintick), xloc = xloc.bar_index, style = label.style_label_right, color = color.new(c_preCl, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
+    if showPre
+        [preHiLn, preLoLn, preClLn, preHiLb, preLoLb, preClLb] = f_drawCur(preHiY, preLoY, preClY, showPreClose, showLbls)
+// Label switch flipped (v.9): purge every level drawing so the repair paths
+// below (and the RTH self-heal on the next bar) redraw with the new setting.
+var bool lblDrawn = true
+if showLbls != lblDrawn
+    line.delete(preHiLn)
+    line.delete(preLoLn)
+    line.delete(preClLn)
+    label.delete(preHiLb)
+    label.delete(preLoLb)
+    label.delete(preClLb)
+    preHiLn := na
+    preLoLn := na
+    preClLn := na
+    preHiLb := na
+    preLoLb := na
+    preClLb := na
+    line.delete(priorHiLn)
+    line.delete(priorLoLn)
+    label.delete(priorHiLb)
+    label.delete(priorLoLb)
+    priorHiLn := na
+    priorLoLn := na
+    priorHiLb := na
+    priorLoLb := na
+    line.delete(rthLine)
+    label.delete(rthLbl)
+    rthLine   := na
+    rthLbl    := na
+    rthDrawnY := na
+    lblDrawn  := showLbls
+// Toggle repair (v.9): unchecking a set deletes its lines at once; checking
+// it redraws them from the stored levels — no waiting for the next roll.
+if not showPre and not na(preHiLn)
+    line.delete(preHiLn)
+    line.delete(preLoLn)
+    line.delete(preClLn)
+    label.delete(preHiLb)
+    label.delete(preLoLb)
+    label.delete(preClLb)
+    preHiLn := na
+    preLoLn := na
+    preClLn := na
+    preHiLb := na
+    preLoLb := na
+    preClLb := na
+if showPre and na(preHiLn) and not na(preHiY)
+    [preHiLn, preLoLn, preClLn, preHiLb, preLoLb, preClLb] = f_drawCur(preHiY, preLoY, preClY, showPreClose, showLbls)
+if not showPriorPre and not na(priorHiLn)
+    line.delete(priorHiLn)
+    line.delete(priorLoLn)
+    label.delete(priorHiLb)
+    label.delete(priorLoLb)
+    priorHiLn := na
+    priorLoLn := na
+    priorHiLb := na
+    priorLoLb := na
+if showPriorPre and na(priorHiLn) and not na(priorHiY)
+    [priorHiLn, priorLoLn, priorHiLb, priorLoLb] = f_drawPrior(priorHiY, priorLoY, showLbls)
+
 // grow each line to the current bar and keep its tag pinned on the right
 if not na(preHiLn)
     line.set_x2(preHiLn, bar_index)
