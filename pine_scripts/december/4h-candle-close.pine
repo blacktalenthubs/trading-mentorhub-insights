@@ -1,4 +1,8 @@
 //@version=6
+// 4h-candle-close v2026.12.03.5 — RTH open line: keep ONLY the most recent day's
+//   line (prior days are deleted, not frozen). Countdown HUD fix: compute time to
+//   the NEXT grid boundary from the live clock, not from the last chart bar's 4H
+//   bucket — in post-market the last bar is stale so the HUD was stuck at 0h 00m 00s.
 // 4h-candle-close v2026.12.03.4 — COUNTDOWN HUD (time left until the current 4H
 //   candle closes, on the selected grid, with the target close clock); the RTH
 //   marker is now a HORIZONTAL open-price line — the 09:30 print carried to the
@@ -23,9 +27,9 @@
 //     • Session = "Chart session" → it follows whatever session the chart is on
 //       (RTH gives 4H bars anchored to the regular-session open instead).
 //   The version is in the indicator title: if the legend doesn't read
-//   v2026.12.03.4, the chart is running an older copy.
+//   v2026.12.03.5, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-candle-close · v2026.12.03.4", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-candle-close · v2026.12.03.5", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 sessMode = input.string("24h (UTC)", "4H grid", options = ["24h (UTC)", "Chart session"], tooltip = "24h (UTC): the 4H candle is anchored to 00:00 UTC (closes at 04:00/08:00/12:00/16:00/20:00/24:00 UTC), regardless of the chart's session — matches the server-side 4H Telegram ping. Chart session: follow the chart's own session (RTH gives regular-session 4H bars).")
 showMark = input.bool(true,  "Mark the close on the chart", tooltip = "A small ▲ under the bar where the 4H candle rolled. On a 4H chart every bar is a 4H candle — turn off if you don't want a mark on every bar.")
@@ -61,11 +65,11 @@ bool closed4h = not na(t4open) and ta.change(t4open) != 0
 plotchar(showMark and closed4h, "4H close", "▲", location.belowbar, c_mark, size = size.tiny)
 
 // ── Regular-session open LINE ───────────────────────────────────────
-// ONE horizontal line PER DAY at the regular session's OPEN PRICE (the 09:30
-// print), carried to the right across the day, so on a 24h / extended-hours chart
-// you read price against today's RTH open. time(period, session, tz) is na outside
-// the window, so the first in-session bar is the RTH open. When the next day's
-// session opens, the previous day's line is frozen at that point (one per day).
+// ONLY the MOST RECENT day's regular-session OPEN PRICE (the 09:30 print), as one
+// horizontal line carried to the right, so on a 24h / extended-hours chart you read
+// price against today's RTH open. When a new session opens the previous line+label
+// are DELETED (not kept), so exactly one shows at a time. time(period, session, tz)
+// is na outside the window, so the first in-session bar is the RTH open.
 f_lstyle(string s) => s == "dashed" ? line.style_dashed : s == "dotted" ? line.style_dotted : line.style_solid
 // WHEN: the first chart bar inside the regular window (precise, no lookahead).
 bool inRth  = not na(time(timeframe.period, rthSess, rthTz))
@@ -74,22 +78,24 @@ bool rthOpen = showRth and inRth and not inRth[1]
 // daily series — correct on any chart timeframe, not the 4H bar's own open.
 rthTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
 float rOpen = request.security(rthTkr, "D", open, lookahead = barmerge.lookahead_on)
-var line rthLine = na
+var line  rthLine = na
+var label rthLbl  = na
 if rthOpen and not na(rOpen)
-    if not na(rthLine)
-        line.set_extend(rthLine, extend.none)   // freeze yesterday's open line at today's open
-        line.set_x2(rthLine, bar_index)
+    line.delete(rthLine)    // drop the previous day's line/label — keep only the latest
+    label.delete(rthLbl)
     rthLine := line.new(bar_index, rOpen, bar_index + 1, rOpen, xloc = xloc.bar_index, extend = extend.right, color = c_rth, width = widthRth, style = f_lstyle(styleRth))
     if rthLabel
-        label.new(bar_index, rOpen, "RTH open " + str.tostring(rOpen, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(c_rth, 15), textcolor = color.new(color.white, 0), size = size.tiny, yloc = yloc.price)
+        rthLbl := label.new(bar_index, rOpen, "RTH open " + str.tostring(rOpen, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(c_rth, 15), textcolor = color.new(color.white, 0), size = size.tiny, yloc = yloc.price)
 
 // ── Countdown HUD ───────────────────────────────────────────────────
-// time_close(tf, session, tz) = the close time of the 4H bar the current bar
-// belongs to, on the selected grid. Subtract the live clock (timenow) for the
-// time left; it counts down on every realtime update. Shown on the last bar only.
+// Count down to the NEXT 4H boundary from the LIVE clock (timenow), not from the
+// last chart bar's 4H bucket — in post-market that bucket has already closed, which
+// pinned the old countdown at 0. The 24h/UTC grid is epoch-aligned (every 4h from
+// 1970-01-01 00:00 UTC = 00/04/08/12/16/20 UTC), so the next boundary is pure math.
+// Chart-session mode has no fixed anchor, so it falls back to time_close (best effort).
 f_hudpos(string p) => p == "Top Left" ? position.top_left : p == "Bottom Right" ? position.bottom_right : p == "Bottom Left" ? position.bottom_left : p == "Middle Right" ? position.middle_right : p == "Middle Left" ? position.middle_left : position.top_right
 f_hudsize(string s) => s == "Tiny" ? size.tiny : s == "Small" ? size.small : s == "Large" ? size.large : s == "Huge" ? size.huge : size.normal
-int nextCloseT = is24 ? time_close("240", "0000-0000:1234567", "GMT+0") : time_close("240")
+int nextCloseT = is24 ? int((math.floor(timenow / 14400000.0) + 1) * 14400000.0) : time_close("240")
 int rem0  = na(nextCloseT) ? na : nextCloseT - timenow
 int remMs = na(rem0) ? na : (rem0 < 0 ? 0 : rem0)
 int hh = na(remMs) ? na : int(math.floor(remMs / 3600000.0))
