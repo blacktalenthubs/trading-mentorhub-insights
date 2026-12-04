@@ -1,4 +1,16 @@
 //@version=6
+// 4h-candle-close v2026.12.04.8 — LINES SURVIVE A REGULAR-SESSION CHART: every
+//   data fetch that feeds the levels (the pre-RTH 240 fetch, the 10m signal
+//   fetch, the HUD countdown's 240 fetch) now reads from an EXTENDED-session
+//   ticker — ticker.new(prefix, ticker, session.extended), the mirror of the
+//   session.regular ticker the RTH open already uses. Before, those fetches
+//   used syminfo.tickerid, which follows the CHART's session: flip the chart
+//   to Regular and the 240 series was rebuilt from RTH bars only, so the pre
+//   candle (04:00–08:00 ET) did not exist and the lines/HUD read the wrong
+//   candle. Now the values are the 24h chart's values on either chart setting.
+//   One honest limit: on a Regular chart there are no bars before 09:30, so
+//   the lines appear at the open bar instead of at the 08:00 ET roll — same
+//   levels, drawn from the first bar that exists to draw them on.
 // 4h-candle-close v2026.12.04.7 — FULL VISUAL CONTROLS: every tag and line now
 //   has a switch and a size/style input. Level tags (pre / prior / RTH) share a
 //   "Level tag size" input (they were fixed at Tiny); the prior lines get their
@@ -121,9 +133,9 @@
 //     • Session = "Chart session" → it follows whatever session the chart is on
 //       (RTH gives 4H bars anchored to the regular-session open instead).
 //   The version is in the indicator title: if the legend doesn't read
-//   v2026.12.04.7, the chart is running an older copy.
+//   v2026.12.04.8, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-candle-close · v2026.12.04.7", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-candle-close · v2026.12.04.8", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 sessMode = input.string("24h (UTC)", "4H grid", options = ["24h (UTC)", "Chart session"], tooltip = "24h (UTC): the 4H candle is anchored to 00:00 UTC (closes at 04:00/08:00/12:00/16:00/20:00/24:00 UTC), regardless of the chart's session — matches the server-side 4H Telegram ping. Chart session: follow the chart's own session (RTH gives regular-session 4H bars).")
 alertsOn = input.bool(true,  "Fire an alert() on each 4H close", tooltip = "ON = emit one alert() the moment a 4H candle closes. Bind ONE alert on this indicator with 'Any alert() call' and point its webhook / notification wherever you want the ping.")
@@ -197,6 +209,10 @@ bool closed4h = not na(t4open) and ta.change(t4open) != 0
 // is na outside the window, so the first in-session bar is the RTH open.
 f_lstyle(string s) => s == "dashed" ? line.style_dashed : s == "dotted" ? line.style_dotted : line.style_solid
 f_lblsize(string s) => s == "Small" ? size.small : s == "Normal" ? size.normal : size.tiny
+// EXTENDED-session ticker (v.8): the level data always comes from the 24h feed,
+// whatever session the CHART is set to — the mirror of the session.regular
+// ticker used for the RTH open below.
+extTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.extended)
 // WHEN: the first chart bar inside the regular window (precise, no lookahead).
 bool inRth  = not na(time(timeframe.period, rthSess, rthTz))
 bool rthOpen = inRth and not inRth[1]   // first in-session bar = the RTH open candle
@@ -249,7 +265,7 @@ f_preRth(string tz) =>
     int mo = hour(time, tz) * 60 + minute(time, tz)   // ET minutes-from-midnight of the 4H bar's open
     bool bnd = mo > 330 and mo <= 570                  // this 4H bar contains the 09:30 open
     [high[1], low[1], close[1], bnd and not bnd[1]]
-[h4p, l4p, c4p, preTrg] = request.security(syminfo.tickerid, "240", f_preRth(rthTz), lookahead = barmerge.lookahead_on)
+[h4p, l4p, c4p, preTrg] = request.security(extTkr, "240", f_preRth(rthTz), lookahead = barmerge.lookahead_on)
 bool newPre = preTrg and not preTrg[1]   // fires once, when the RTH-bound candle opens
 var line  preHiLn = na
 var line  preLoLn = na
@@ -344,7 +360,7 @@ string confTxt = confHi and confLo ? "★ STRONG — pre H & pre L match prior" 
 // Stop = the 10m candle's far extreme (low for long, high for short), min-distance
 // gated. Per-level cooldown prevents the same line flooding. Alerts use the fourh rule
 // names so they ride the existing 4H → Telegram webhook path.
-[c10, h10, l10, c10p, tc10] = request.security(syminfo.tickerid, "10", [close[1], high[1], low[1], close[2], time_close[1]], lookahead = barmerge.lookahead_on)
+[c10, h10, l10, c10p, tc10] = request.security(extTkr, "10", [close[1], high[1], low[1], close[2], time_close[1]], lookahead = barmerge.lookahead_on)
 bool newTen = not na(tc10) and ta.change(tc10) != 0
 var int[] sigLastT = array.from(0, 0, 0)
 var bool[] sigTagged = array.from(false, false, false)   // first tag per level drawn today?
@@ -387,7 +403,7 @@ if showSig and newTen and not na(c10) and not na(c10p) and not na(h10) and not n
 // counted to boundaries the chart never closes at.
 f_hudpos(string p) => p == "Top Left" ? position.top_left : p == "Bottom Right" ? position.bottom_right : p == "Bottom Left" ? position.bottom_left : p == "Middle Right" ? position.middle_right : p == "Middle Left" ? position.middle_left : position.top_right
 f_hudsize(string s) => s == "Tiny" ? size.tiny : s == "Small" ? size.small : s == "Large" ? size.large : s == "Huge" ? size.huge : size.normal
-int tc240 = request.security(syminfo.tickerid, "240", time_close, lookahead = barmerge.lookahead_on)
+int tc240 = request.security(extTkr, "240", time_close, lookahead = barmerge.lookahead_on)
 int nextCloseT = tc240
 int rem0  = na(nextCloseT) ? na : nextCloseT - timenow
 int remMs = na(rem0) ? na : (rem0 < 0 ? 0 : rem0)
