@@ -1526,22 +1526,30 @@ async def lifespan(app: FastAPI):
             # back to legacy TELEGRAM_CHAT_ID broadcast if DB query yields
             # nothing. Logs aggressively so Railway logs show exactly
             # what's happening at each step.
-            def _broadcast_telegram(body: str, label: str, pref: str) -> int:
-                logger.info("CANDLE PING FIRE: %s — broadcasting to %s opt-ins", label, pref)
+            def _broadcast_telegram(body: str, label: str, pref=None) -> int:
+                logger.info("CANDLE PING FIRE: %s — broadcasting to %s", label, (pref + " opt-ins") if pref else "ALL Telegram-linked users")
                 sent = 0
                 tried = 0
                 try:
                     from sqlalchemy import text
-                    # OPT-IN (2026-08-02): only users who enabled THIS pref (equity/crypto) in Settings.
                     with sync_session_factory() as db:
-                        rows = db.execute(text(
-                            "SELECT u.telegram_chat_id FROM users u "
-                            "JOIN user_alert_type_prefs p ON p.user_id = u.id "
-                            "WHERE p.alert_type = :pref AND p.enabled = true "
-                            "AND u.telegram_chat_id IS NOT NULL AND u.telegram_chat_id != ''"
-                        ), {"pref": pref}).fetchall()
+                        if pref is None:
+                            # BROADCAST (no opt-in): every user who has linked Telegram. Used by the 4H
+                            # candle-close ping (user 2026-12-03: "send to telegrams" / all linked).
+                            rows = db.execute(text(
+                                "SELECT u.telegram_chat_id FROM users u "
+                                "WHERE u.telegram_chat_id IS NOT NULL AND u.telegram_chat_id != ''"
+                            )).fetchall()
+                        else:
+                            # OPT-IN (2026-08-02): only users who enabled THIS pref (equity/crypto) in Settings.
+                            rows = db.execute(text(
+                                "SELECT u.telegram_chat_id FROM users u "
+                                "JOIN user_alert_type_prefs p ON p.user_id = u.id "
+                                "WHERE p.alert_type = :pref AND p.enabled = true "
+                                "AND u.telegram_chat_id IS NOT NULL AND u.telegram_chat_id != ''"
+                            ), {"pref": pref}).fetchall()
                     chat_ids = [r[0] for r in rows]
-                    logger.info("CANDLE PING %s: %d opted-in users with chat_id", label, len(chat_ids))
+                    logger.info("CANDLE PING %s: %d recipient chat_ids", label, len(chat_ids))
                     for cid in chat_ids:
                         tried += 1
                         ok = _send_telegram_to(body, cid)
@@ -1653,33 +1661,38 @@ async def lifespan(app: FastAPI):
                     )
                 logger.info("Registered 7 cron jobs for 1h equity candle pings")
 
-            # 2h CRYPTO candle pings (24/7 UTC) — for weekend testing (user 2026-08-02: "enable crypto
-            # this weekend to verify it works; users can disable in Settings, 2h crypto is a lot").
-            # Crypto 2h bars anchor to 00:00 UTC → 12 closes/day. Same opt-in toggle + delivery.
-            def _notify_crypto_candle(hour: int) -> None:
-                title = f"1h crypto candle closed — {hour:02d}:00 UTC"
+            # 4H candle-close pings on the 24h (UTC) session (user 2026-12-03: "make it 4h since I
+            # trade each 4h candle ... send to telegrams"). A 4H candle anchored to 00:00 UTC closes
+            # at 04:00 / 08:00 / 12:00 / 16:00 / 20:00 / 24:00 UTC → 6 pings/day, 24/7. Firing AT an
+            # even-4 UTC hour h means the (h-4 → h) candle just closed (h=0 → the 20:00→00:00 one).
+            # This is the SAME grid as the 4h-candle-close pine's "24h (UTC)" mode, so chart + Telegram
+            # agree. BROADCAST to every Telegram-linked user (pref=None), not opt-in gated — per the
+            # user's choice (2026-12-03). Supersedes the old hourly "crypto" candle stream.
+            def _notify_4h_candle(hour: int) -> None:
+                title = f"4H candle closed — {hour:02d}:00 UTC"
                 body = (
-                    f"<b>1h crypto candle closed — {hour:02d}:00 UTC</b>\n"
-                    f"Check your charts (BTC/ETH/etc.)."
+                    f"<b>⏰ 4H candle closed — {hour:02d}:00 UTC</b>\n"
+                    f"Trade the new 4H candle — review your charts."
                 )
-                _broadcast_telegram(body, f"crypto2h#{hour:02d}", "candle_ping_crypto")
-                _broadcast_push(title, body.replace("<b>", "").replace("</b>", ""), f"crypto2h#{hour:02d}", "candle_ping_crypto")
-                _write_candle_report(body, f"crypto2h#{hour:02d}")
+                _broadcast_telegram(body, f"4h24h#{hour:02d}", None)
+                _write_candle_report(body, f"4h24h#{hour:02d}")
 
-            _crypto2h_on = os.getenv("CANDLE_2H_CRYPTO_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
-            logger.info("Candle 2h CRYPTO pings enabled: %s", _crypto2h_on)
-            if _crypto2h_on:
+            # Own env gate (default ON) so a stale CANDLE_2H_CRYPTO_ENABLED=false override on Railway
+            # — set long ago to kill the old hourly crypto spam — can't keep the 4H stream dark.
+            _candle4h_on = os.getenv("CANDLE_4H_24H_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
+            logger.info("Candle 4H (24h/UTC) pings enabled: %s", _candle4h_on)
+            if _candle4h_on:
                 _utc_tz = _pytz.utc
-                for _ch in range(24):
+                for _ch in range(0, 24, 4):
                     scheduler.add_job(
-                        _notify_crypto_candle,
+                        _notify_4h_candle,
                         CronTrigger(hour=_ch, minute=0, timezone=_utc_tz),
                         args=[_ch],
-                        id=f"candle_2h_crypto_{_ch:02d}",
+                        id=f"candle_4h_24h_{_ch:02d}",
                         misfire_grace_time=60,
                         replace_existing=True,
                     )
-                logger.info("Registered 24 cron jobs for 1h crypto candle pings (24/7 UTC)")
+                logger.info("Registered 6 cron jobs for 4H candle pings (24/7 UTC, broadcast)")
 
             # ── Hourly LEVELS agent (user 2026-08-02) — AI read of WHERE SPY sits vs its FULL structural
             # stack: PDH/PDL, PWH/PWL, PMH/PML, PQH/PQL, the last two 4H candle H/L, and the MA stack.
