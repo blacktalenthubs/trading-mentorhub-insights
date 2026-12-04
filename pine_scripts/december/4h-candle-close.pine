@@ -1,8 +1,13 @@
 //@version=6
+// 4h-candle-close v2026.12.03.16 — PRE-RTH candle fix: v.15 marked the RTH-bound candle
+//   itself on a 4H chart (the 09:30 trigger fires a candle late there). Now it triggers on
+//   the RTH-bound candle OPENING (its ET open hour, default 07:00) and takes the candle
+//   BEFORE it — the correct pre-RTH range. Rolls to the new prior candle each day. New
+//   "RTH-bound candle open hour" input for charts anchored to a different hour.
 // 4h-candle-close v2026.12.03.15 — PRE-RTH candle levels: marks the HIGH, LOW and
 //   (optional) CLOSE of the 4H candle BEFORE the one that trades into RTH (the ~07:00 ET
-//   / RTH-bound candle) — the range to trade that candle against. From the extended-hours
-//   4H series (pre-market included); one per day; left-extend + right-tag like the RTH line.
+//   / RTH-bound candle) — the range to trade that candle against. One per day;
+//   left-extend + right-tag like the RTH line.
 // 4h-candle-close v2026.12.03.14 — RTH open line default style is now SOLID, width 3.
 // 4h-candle-close v2026.12.03.13 — BULL/BEAR BIAS vs today's RTH open: a HUD row
 //   (▲ BULLISH / ▼ BEARISH + % distance from the 09:30 open) and the RTH open line
@@ -53,9 +58,9 @@
 //     • Session = "Chart session" → it follows whatever session the chart is on
 //       (RTH gives 4H bars anchored to the regular-session open instead).
 //   The version is in the indicator title: if the legend doesn't read
-//   v2026.12.03.15, the chart is running an older copy.
+//   v2026.12.03.16, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-candle-close · v2026.12.03.15", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-candle-close · v2026.12.03.16", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 sessMode = input.string("24h (UTC)", "4H grid", options = ["24h (UTC)", "Chart session"], tooltip = "24h (UTC): the 4H candle is anchored to 00:00 UTC (closes at 04:00/08:00/12:00/16:00/20:00/24:00 UTC), regardless of the chart's session — matches the server-side 4H Telegram ping. Chart session: follow the chart's own session (RTH gives regular-session 4H bars).")
 alertsOn = input.bool(true,  "Fire an alert() on each 4H close", tooltip = "ON = emit one alert() the moment a 4H candle closes. Bind ONE alert on this indicator with 'Any alert() call' and point its webhook / notification wherever you want the ping.")
@@ -83,7 +88,7 @@ c_bull   = input.color(#26A69A, "Bullish colour", inline = "bias", group = gB)
 c_bear   = input.color(#EF5350, "Bearish colour", inline = "bias", group = gB)
 
 gP = "Pre-RTH candle (the 4H before the 07:00 / RTH-bound candle)"
-showPre      = input.bool(true, "Mark the pre-RTH candle's HIGH & LOW", group = gP, tooltip = "The 4H candle just BEFORE the one that trades into the RTH open (the ~07:00 ET candle). Marks that prior candle's HIGH and LOW as horizontal levels — the range you trade the RTH-bound candle against. One per day (latest). Pulled from the extended-hours 4H series so pre-market is included.")
+showPre      = input.bool(true, "Mark the pre-RTH candle's HIGH & LOW", group = gP, tooltip = "The 4H candle just BEFORE the one that trades into the RTH open (the ~07:00 ET candle). Marks that prior candle's HIGH and LOW as horizontal levels — the range you trade the RTH-bound candle against. One per day; it rolls to the new prior candle each day when the 07:00 candle opens. Use an overnight / 24h chart so the pre-market candle exists.")
 showPreClose = input.bool(true, "Also mark its CLOSE", group = gP)
 preLabel     = input.bool(true, "Label them", group = gP)
 c_preHi  = input.color(#EF5350, "High", inline = "pre", group = gP)
@@ -91,6 +96,7 @@ c_preLo  = input.color(#26A69A, "Low",  inline = "pre", group = gP)
 c_preCl  = input.color(#B0BEC5, "Close", inline = "pre", group = gP)
 stylePre = input.string("dashed", "Style / width", options = ["solid", "dashed", "dotted"], inline = "pre2", group = gP)
 widthPre = input.int(2, "", minval = 1, maxval = 10, inline = "pre2", group = gP)
+rthBoundHr = input.int(7, "RTH-bound candle open hour (ET)", minval = 0, maxval = 23, group = gP, tooltip = "The ET open hour of the 4H candle that trades INTO the RTH open (the one containing 09:30). On the overnight 4H grid that's the 07:00 candle. The levels are taken from the candle BEFORE it (~03:00–07:00). Change only if your chart's 4H candles anchor to a different hour.")
 
 // ── Detect the 4H roll ──────────────────────────────────────────────
 // time(tf, session, tz) returns the OPEN time of the tf-bar the current chart
@@ -152,13 +158,16 @@ if showBias and not na(rthLine)
     line.set_color(rthLine, biasCol)
 
 // ── Pre-RTH 4H candle (the one before the 07:00 / RTH-bound candle) ──
-// The RTH-bound 4H candle contains the 09:30 open; the candle BEFORE it (~03:00–07:00
-// ET) is the range you trade that candle against. Pull its H/L/C from the EXTENDED-hours
-// 4H series (so pre-market is included) — at the RTH open the forming 4H bar is the
-// RTH-bound one, so [1] is the prior (pre-RTH) candle. Keep only the latest day; same
-// left-extend + right-tag treatment as the RTH open line.
-extTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.extended)
-[h4p, l4p, c4p] = request.security(extTkr, "240", [high[1], low[1], close[1]], lookahead = barmerge.lookahead_on)
+// The RTH-bound 4H candle OPENS at ~07:00 ET (it contains the 09:30 open). The candle
+// BEFORE it (~03:00–07:00 ET) is the range you trade that candle against. Detect the
+// RTH-bound candle on the chart's OWN 4H series by its ET open hour, and take the PRIOR
+// candle's H/L/C ([1]) at the moment it opens — so on a 4H chart we mark the candle
+// BEFORE the big RTH-bound one, not the RTH-bound one itself. Keep only the latest day.
+f_preRth(int boundHr, string tz) =>
+    bool bnd = hour(time, tz) == boundHr
+    [high[1], low[1], close[1], bnd and not bnd[1]]
+[h4p, l4p, c4p, preTrg] = request.security(syminfo.tickerid, "240", f_preRth(rthBoundHr, rthTz), lookahead = barmerge.lookahead_on)
+bool newPre = preTrg and not preTrg[1]   // fires once, when the RTH-bound candle opens
 var line  preHiLn = na
 var line  preLoLn = na
 var line  preClLn = na
@@ -168,7 +177,7 @@ var label preClLb = na
 var float preHiY = na
 var float preLoY = na
 var float preClY = na
-if showPre and rthOpen and not na(h4p) and not na(l4p)
+if showPre and newPre and not na(h4p) and not na(l4p)
     line.delete(preHiLn)
     line.delete(preLoLn)
     line.delete(preClLn)
