@@ -1,4 +1,5 @@
 //@version=6
+// 4h-candle-close v2026.12.03.14 — RTH open line default style is now SOLID, width 3.
 // 4h-candle-close v2026.12.03.13 — BULL/BEAR BIAS vs today's RTH open: a HUD row
 //   (▲ BULLISH / ▼ BEARISH + % distance from the 09:30 open) and the RTH open line
 //   is TINTED green/red by side — price above the open = bullish continuation, below
@@ -48,9 +49,9 @@
 //     • Session = "Chart session" → it follows whatever session the chart is on
 //       (RTH gives 4H bars anchored to the regular-session open instead).
 //   The version is in the indicator title: if the legend doesn't read
-//   v2026.12.03.13, the chart is running an older copy.
+//   v2026.12.03.14, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-candle-close · v2026.12.03.13", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-candle-close · v2026.12.03.14", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 sessMode = input.string("24h (UTC)", "4H grid", options = ["24h (UTC)", "Chart session"], tooltip = "24h (UTC): the 4H candle is anchored to 00:00 UTC (closes at 04:00/08:00/12:00/16:00/20:00/24:00 UTC), regardless of the chart's session — matches the server-side 4H Telegram ping. Chart session: follow the chart's own session (RTH gives regular-session 4H bars).")
 alertsOn = input.bool(true,  "Fire an alert() on each 4H close", tooltip = "ON = emit one alert() the moment a 4H candle closes. Bind ONE alert on this indicator with 'Any alert() call' and point its webhook / notification wherever you want the ping.")
@@ -63,7 +64,7 @@ rthLabel = input.bool(true,  "Label it 'RTH'", group = gR)
 showRthArrow = input.bool(true, "Arrow on the RTH-open candle (15m & lower)", group = gR, tooltip = "A down arrow above the 09:30 candle — the first candle of the regular session. Only shown on 15-minute and finer timeframes, where that candle exists; hidden on 1h/2h/4h so it doesn't mark every day's open bar.")
 c_rth    = input.color(#42A5F5, "Open-line / arrow colour", inline = "rth", group = gR)
 styleRth = input.string("solid", "", options = ["solid", "dashed", "dotted"], inline = "rth", group = gR)
-widthRth = input.int(1, "", minval = 1, maxval = 10, inline = "rth", group = gR)
+widthRth = input.int(3, "", minval = 1, maxval = 10, inline = "rth", group = gR)
 
 gHud = "Countdown HUD"
 showHud = input.bool(true, "Show 4H-close countdown HUD", group = gHud, tooltip = "A corner panel counting down the time left until the current 4H candle closes, on the grid selected above (24h/UTC or chart session). Matches the server-side 4H Telegram ping when on the 24h/UTC grid.")
