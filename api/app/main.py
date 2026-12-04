@@ -1694,6 +1694,55 @@ async def lifespan(app: FastAPI):
                     )
                 logger.info("Registered 6 cron jobs for 4H candle pings (24/7 UTC, broadcast)")
 
+            # ── 4H LEVEL SCANNER (user 2026-12-04: "lets also try the scanner approach and tomorrow
+            # we see if its accurate") — a server-side re-implementation of the 4h-candle-close pine's
+            # break/reclaim/reject signals (analytics/fourh_level_scan.py), run as a PARALLEL trial
+            # against the TV-native alert binding. Delivered on its OWN tagged stream (🧪 SCANNER) to
+            # the FOUNDER ONLY (not broadcast), fully independent of /tv/webhook so both streams fire
+            # freely and can be compared bar-for-bar. Gated by FOURH_SCAN_ENABLED (default ON);
+            # FOURH_SCAN_SYMBOLS defaults to SPY,QQQ,SMH,NVDA,MU,SNDK. Polls every 3 min.
+            try:
+                from analytics import fourh_level_scan as _fls
+
+                if _fls._enabled():
+                    def _fls_send(body: str, label: str) -> None:
+                        try:
+                            from sqlalchemy import select as _sel
+                            from app.models.user import User as _User
+                            from app.dependencies import ADMIN_EMAILS as _ADMINS
+                            from alerting.notifier import _send_telegram_to as _tg1
+                            with sync_session_factory() as _s:
+                                _admins = _s.execute(
+                                    _sel(_User).where(_User.email.in_(list(_ADMINS)))
+                                ).scalars().all()
+                            _n = 0
+                            for _u in _admins:
+                                if _u.telegram_enabled and _u.telegram_chat_id:
+                                    _tg1(body, _u.telegram_chat_id, parse_mode="HTML")
+                                    _n += 1
+                            logger.info("FOURH SCAN DELIVER: %s -> %d founder chat(s)", label, _n)
+                        except Exception:
+                            logger.exception("FOURH SCAN deliver failed: %s", label)
+
+                    scheduler.add_job(
+                        lambda: _fls.run(_fls_send),
+                        "interval",
+                        minutes=3,
+                        id="fourh_level_scan",
+                        misfire_grace_time=60,
+                        max_instances=1,
+                        coalesce=True,
+                        replace_existing=True,
+                    )
+                    logger.info(
+                        "4H level scanner registered (3-min poll, founder-only, symbols=%s)",
+                        ",".join(_fls._symbols()),
+                    )
+                else:
+                    logger.info("4H level scanner disabled (FOURH_SCAN_ENABLED=false)")
+            except Exception:
+                logger.exception("Failed to register 4H level scanner job")
+
             # ── Hourly LEVELS agent (user 2026-08-02) — AI read of WHERE SPY sits vs its FULL structural
             # stack: PDH/PDL, PWH/PWL, PMH/PML, PQH/PQL, the last two 4H candle H/L, and the MA stack.
             # SPY ONLY, during RTH (user 2026-08-03: dropped the BTC weekend test). Opt-in via the
