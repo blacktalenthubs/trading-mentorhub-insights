@@ -1,4 +1,11 @@
 //@version=6
+// 4h-candle-close v2026.12.04.3 — CONFLUENCE FLAG: when a current pre level sits
+//   within tolerance of the SAME-SIDE prior pre level (new pre L ≈ prior pre L,
+//   new pre H ≈ prior pre H), the two ranges share an edge — a strong level.
+//   The current line goes bold, its tag gains "★ STRONG", and a HUD row names
+//   the match in plain words. Tolerance is an input (default 0.15%). Live at
+//   build time: SPY's Dec 4 pre L (729.69, forming) sits 0.07% above the Dec 3
+//   prior pre L (729.20) — a double floor, flagged the moment the candle locks.
 // 4h-candle-close v2026.12.04.2 — PRIOR PRE-RTH RANGE KEPT (visual only): when the
 //   pre lines roll to the new candle, the candle we roll FROM keeps its HIGH and
 //   LOW on the chart as a second, outer set (thinner, dotted, labelled "prior
@@ -88,9 +95,9 @@
 //     • Session = "Chart session" → it follows whatever session the chart is on
 //       (RTH gives 4H bars anchored to the regular-session open instead).
 //   The version is in the indicator title: if the legend doesn't read
-//   v2026.12.04.2, the chart is running an older copy.
+//   v2026.12.04.3, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-candle-close · v2026.12.04.2", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-candle-close · v2026.12.04.3", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 sessMode = input.string("24h (UTC)", "4H grid", options = ["24h (UTC)", "Chart session"], tooltip = "24h (UTC): the 4H candle is anchored to 00:00 UTC (closes at 04:00/08:00/12:00/16:00/20:00/24:00 UTC), regardless of the chart's session — matches the server-side 4H Telegram ping. Chart session: follow the chart's own session (RTH gives regular-session 4H bars).")
 alertsOn = input.bool(true,  "Fire an alert() on each 4H close", tooltip = "ON = emit one alert() the moment a 4H candle closes. Bind ONE alert on this indicator with 'Any alert() call' and point its webhook / notification wherever you want the ping.")
@@ -121,6 +128,7 @@ gP = "Pre-RTH candle (the 4H before the 07:00 / RTH-bound candle)"
 showPre      = input.bool(true, "Mark the pre-RTH candle's HIGH & LOW", group = gP, tooltip = "The 4H candle just BEFORE the one that trades into the RTH open (the ~07:00 ET candle). Marks that prior candle's HIGH and LOW as horizontal levels — the range you trade the RTH-bound candle against. One per day; it rolls to the new prior candle each day when the 07:00 candle opens. Use an overnight / 24h chart so the pre-market candle exists.")
 showPreClose = input.bool(true, "Also mark its CLOSE", group = gP)
 showPriorPre = input.bool(true, "Keep the PRIOR pre-RTH candle's HIGH & LOW (visual only)", group = gP, tooltip = "When the lines roll to the new pre-RTH candle, the candle we roll FROM keeps its HIGH and LOW on the chart (thinner, dotted, no CLOSE line) — the deeper range, so you can see whether today is still trading inside it. Context only: it never fires signals.")
+confTol = input.float(0.15, "Confluence tolerance (%) — current vs prior level", minval = 0.0, step = 0.05, group = gP, tooltip = "When a current pre H or pre L sits within this % of the prior candle's same-side level, the shared edge is flagged as a STRONG level: the current line goes bold, its tag gains a star, and the HUD names the match.")
 preLabel     = input.bool(true, "Label them", group = gP)
 c_preHi  = input.color(#EF5350, "High", inline = "pre", group = gP)
 c_preLo  = input.color(#26A69A, "Low",  inline = "pre", group = gP)
@@ -278,6 +286,21 @@ if not na(priorHiLb)
 if not na(priorLoLb)
     label.set_xy(priorLoLb, bar_index, priorLoY)
 
+// ── Confluence — a current level matching the prior candle's same-side level ──
+// Two ranges sharing an edge = a strong level. Flag it three ways: the current
+// line goes bold, its tag gains "★ STRONG", and the HUD names the match.
+bool confHi = showPriorPre and not na(preHiY) and not na(priorHiY) and priorHiY != 0 and math.abs(preHiY - priorHiY) / priorHiY * 100.0 <= confTol
+bool confLo = showPriorPre and not na(preLoY) and not na(priorLoY) and priorLoY != 0 and math.abs(preLoY - priorLoY) / priorLoY * 100.0 <= confTol
+if not na(preHiLn)
+    line.set_width(preHiLn, confHi ? widthPre + 1 : widthPre)
+if not na(preLoLn)
+    line.set_width(preLoLn, confLo ? widthPre + 1 : widthPre)
+if not na(preHiLb)
+    label.set_text(preHiLb, "pre H " + str.tostring(preHiY, format.mintick) + (confHi ? " ★ STRONG" : ""))
+if not na(preLoLb)
+    label.set_text(preLoLb, "pre L " + str.tostring(preLoY, format.mintick) + (confLo ? " ★ STRONG" : ""))
+string confTxt = confHi and confLo ? "★ STRONG — pre H & pre L match prior" : confHi ? "★ STRONG — pre H matches prior pre H" : confLo ? "★ STRONG — pre L matches prior pre L" : ""
+
 // ── Level signals — break / reclaim / reject on 10-minute closes ────
 // For each level (pre H, pre L, RTH open), on a completed 10m close:
 //   LONG  = close crosses ABOVE the level (break OR lost-and-reclaim).
@@ -342,13 +365,14 @@ else if haveRng and close < preLoY
 else if haveRng
     rngTxt := "↔ RANGE · buy low / sell top"
     rngCol := c_hudTx
-var table hud = table.new(f_hudpos(hudPos), 1, 5, border_width = 1, border_color = color.new(color.gray, 60))
+var table hud = table.new(f_hudpos(hudPos), 1, 6, border_width = 1, border_color = color.new(color.gray, 60))
 if showHud and barstate.islast
     table.cell(hud, 0, 0, "4H CLOSE IN", bgcolor = c_hudBg, text_color = color.new(color.gray, 0),  text_size = f_hudsize(hudSize))
     table.cell(hud, 0, 1, cdStr,         bgcolor = c_hudBg, text_color = color.new(c_hudTx, 0),      text_size = f_hudsize(hudSize))
     table.cell(hud, 0, 2, closeClk,      bgcolor = c_hudBg, text_color = color.new(color.gray, 20), text_size = size.tiny)
     table.cell(hud, 0, 3, biasTxt,       bgcolor = c_hudBg, text_color = biasCol,                    text_size = f_hudsize(hudSize))
     table.cell(hud, 0, 4, rngTxt,        bgcolor = c_hudBg, text_color = rngCol,                     text_size = f_hudsize(hudSize))
+    table.cell(hud, 0, 5, confTxt,       bgcolor = c_hudBg, text_color = color.new(c_hudTx, 0),      text_size = f_hudsize(hudSize))
 
 // ── Alert ───────────────────────────────────────────────────────────
 // Fires once, in realtime, at the instant the 4H candle rolls. Plain readable
