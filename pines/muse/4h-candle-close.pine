@@ -1,4 +1,13 @@
 //@version=6
+// 4h-candle-close v2026.12.04.12 — LINES EXTEND RIGHT, TAGS OFF THE PRICE
+//   (Victor's ask, from his COHR chart: the pre / prior tags sat ON the
+//   candles at the right edge). Every level line now runs extBars bars PAST
+//   the last bar and its tag sits 2 bars beyond the line end, out in the
+//   empty right margin. New input "Extend lines right (bars)" in the Pre-RTH
+//   group, default 10 — set 0 for the old behaviour. Nothing else changed:
+//   same levels, same signals, same HUD. The mechanism is the one already
+//   working in 4h-prior-rails (line end at bar_index + extend_bars, label
+//   2 bars further out).
 // 4h-candle-close v2026.12.04.11 — THE v.8 VERSION WITH ONLY THE RTH OPEN
 //   LINE REMOVED (Victor's word). Built directly on v2026.12.04.8 — no other
 //   change: no settings rework, nothing else touched. The line, its label,
@@ -139,9 +148,9 @@
 //     • Session = "Chart session" → it follows whatever session the chart is on
 //       (RTH gives 4H bars anchored to the regular-session open instead).
 //   The version is in the indicator title: if the legend doesn't read
-//   v2026.12.04.11, the chart is running an older copy.
+//   v2026.12.04.12, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-candle-close · v2026.12.04.11", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-candle-close · v2026.12.04.12", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 sessMode = input.string("24h (UTC)", "4H grid", options = ["24h (UTC)", "Chart session"], tooltip = "24h (UTC): the 4H candle is anchored to 00:00 UTC (closes at 04:00/08:00/12:00/16:00/20:00/24:00 UTC), regardless of the chart's session — matches the server-side 4H Telegram ping. Chart session: follow the chart's own session (RTH gives regular-session 4H bars).")
 alertsOn = input.bool(true,  "Fire an alert() on each 4H close", tooltip = "ON = emit one alert() the moment a 4H candle closes. Bind ONE alert on this indicator with 'Any alert() call' and point its webhook / notification wherever you want the ping.")
@@ -173,6 +182,7 @@ priorLabel = input.bool(true, "Label the prior lines", group = gP, tooltip = "Sh
 stylePrior = input.string("dotted", "Prior style / width", options = ["solid", "dashed", "dotted"], inline = "prior2", group = gP)
 widthPrior = input.int(1, "", minval = 1, maxval = 10, inline = "prior2", group = gP)
 lvlLblSize = input.string("Tiny", "Level tag size", options = ["Tiny", "Small", "Normal"], group = gP, tooltip = "Size of the level price tags (pre H / pre L / pre C, prior pre H / L, RTH open).")
+extBars = input.int(10, "Extend lines right (bars) — tags sit out there", minval = 0, group = gP, tooltip = "How far past the last bar the level lines run; each tag sits 2 bars beyond its line's end, out in the empty right margin instead of on the candles. 0 = tags back on the last bar (the old look).")
 preLabel     = input.bool(true, "Label them", group = gP)
 c_preHi  = input.color(#EF5350, "High", inline = "pre", group = gP)
 c_preLo  = input.color(#26A69A, "Low",  inline = "pre", group = gP)
@@ -300,27 +310,28 @@ if showPre and newPre and not na(h4p) and not na(l4p)
         preLoLb := label.new(bar_index, l4p, "pre L " + str.tostring(l4p, format.mintick), xloc = xloc.bar_index, style = label.style_label_right, color = color.new(c_preLo, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
         if showPreClose and not na(c4p)
             preClLb := label.new(bar_index, c4p, "pre C " + str.tostring(c4p, format.mintick), xloc = xloc.bar_index, style = label.style_label_right, color = color.new(c_preCl, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
-// grow each line to the current bar and keep its tag pinned on the right
+// grow each line PAST the current bar (extBars into the future) and pin its
+// tag 2 bars beyond the line end — out in the right margin, off the price
 if not na(preHiLn)
-    line.set_x2(preHiLn, bar_index)
+    line.set_x2(preHiLn, bar_index + extBars)
 if not na(preLoLn)
-    line.set_x2(preLoLn, bar_index)
+    line.set_x2(preLoLn, bar_index + extBars)
 if not na(preClLn)
-    line.set_x2(preClLn, bar_index)
+    line.set_x2(preClLn, bar_index + extBars)
 if not na(preHiLb)
-    label.set_xy(preHiLb, bar_index, preHiY)
+    label.set_xy(preHiLb, bar_index + extBars + 2, preHiY)
 if not na(preLoLb)
-    label.set_xy(preLoLb, bar_index, preLoY)
+    label.set_xy(preLoLb, bar_index + extBars + 2, preLoY)
 if not na(preClLb)
-    label.set_xy(preClLb, bar_index, preClY)
+    label.set_xy(preClLb, bar_index + extBars + 2, preClY)
 if not na(priorHiLn)
-    line.set_x2(priorHiLn, bar_index)
+    line.set_x2(priorHiLn, bar_index + extBars)
 if not na(priorLoLn)
-    line.set_x2(priorLoLn, bar_index)
+    line.set_x2(priorLoLn, bar_index + extBars)
 if not na(priorHiLb)
-    label.set_xy(priorHiLb, bar_index, priorHiY)
+    label.set_xy(priorHiLb, bar_index + extBars + 2, priorHiY)
 if not na(priorLoLb)
-    label.set_xy(priorLoLb, bar_index, priorLoY)
+    label.set_xy(priorLoLb, bar_index + extBars + 2, priorLoY)
 
 // ── Confluence — a current level matching the prior candle's same-side level ──
 // Two ranges sharing an edge = a strong level. Flag it three ways: the current
