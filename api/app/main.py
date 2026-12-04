@@ -1743,6 +1743,117 @@ async def lifespan(app: FastAPI):
             except Exception:
                 logger.exception("Failed to register 4H level scanner job")
 
+            # ── 2H REGULAR-SESSION candle-close pings (user 2026-12-04: "send me a 2h candle closure
+            # for a regular sessions ... every two hours close candle from 8:30 cst ... run it for today
+            # as well (backfill)"). 8:30 CST = 09:30 ET RTH open, so the TradingView 120-min RTH bars
+            # close at 11:30 / 13:30 / 15:30 ET and the final 30-min stub (15:30-16:00) at 16:00 ET —
+            # 4 pings/session. BROADCAST to every Telegram-linked user (pref=None), matching the user's
+            # standing candle-ping choice ("All Telegram-linked users"). Distinct from the OLD hourly
+            # CANDLE_2H_NOTIFICATIONS block (mislabeled 2h, opt-in, off in prod) — this is the true 2H.
+            # Own gate CANDLE_2H_RTH_ENABLED (default ON). Per-close idempotency via a market_reports
+            # claim row so a redeploy near a close never double-sends; the SAME claim also lets the
+            # startup BACKFILL (founder-only, for today's already-passed closes) coexist with the live
+            # cron without duplicates.
+            _C2H_RTH_SCHEDULE = [
+                # (idx, et_hour, et_min, cst_label, range_et, is_final)
+                (1, 11, 30, "10:30 CST", "9:30-11:30", False),
+                (2, 13, 30, "12:30 CST", "11:30-13:30", False),
+                (3, 15, 30, "14:30 CST", "13:30-15:30", False),
+                (4, 16, 0,  "15:00 CST", "15:30-16:00", True),
+            ]
+
+            def _c2h_rth_body(idx: int, et_h: int, et_m: int, cst: str, rng: str, is_final: bool, backfill: bool = False) -> str:
+                head = ("2H candle 4 of 4 — session close (16:00 ET)" if is_final
+                        else f"2H candle {idx} of 4 closed")
+                pre = "🧪 (backfill) " if backfill else "⏰ "
+                return (
+                    f"<b>{pre}{head}</b>\n"
+                    f"{et_h:02d}:{et_m:02d} ET ({cst}) · regular session\n"
+                    f"Candle {idx}: {rng} ET\n"
+                    f"Trade the new 2H candle — review your charts."
+                )
+
+            def _c2h_rth_claim(tag: str, sd: str) -> bool:
+                """Claim (kind=c2h_rth_<tag>, session_date) once per day; True if WE claimed it."""
+                try:
+                    from sqlalchemy import text
+                    with sync_session_factory() as db:
+                        res = db.execute(text(
+                            "INSERT INTO market_reports (kind, session_date, body, created_at) "
+                            "VALUES (:k, :sd, '', now()) ON CONFLICT (kind, session_date) DO NOTHING"
+                        ), {"k": f"c2h_rth_{tag}", "sd": sd})
+                        db.commit()
+                        return res.rowcount == 1
+                except Exception:
+                    logger.exception("2H RTH claim failed for %s", tag)
+                    return True  # fail-open: a rare duplicate beats a silently dropped ping
+
+            def _notify_2h_rth(idx: int, et_h: int, et_m: int, cst: str, rng: str, is_final: bool) -> None:
+                from datetime import datetime as _dt2
+                sd = _dt2.now(_pytz.timezone("America/New_York")).strftime("%Y-%m-%d")
+                tag = f"{et_h:02d}{et_m:02d}"
+                if not _c2h_rth_claim(tag, sd):
+                    logger.info("2H RTH %s already sent today — skip", tag)
+                    return
+                body = _c2h_rth_body(idx, et_h, et_m, cst, rng, is_final)
+                _broadcast_telegram(body, f"2hRTH#{idx}", None)
+
+            def _send_2h_rth_founder(body: str, label: str) -> int:
+                try:
+                    from sqlalchemy import select as _sel
+                    from app.models.user import User as _User
+                    from app.dependencies import ADMIN_EMAILS as _ADMINS
+                    from alerting.notifier import _send_telegram_to as _tg1
+                    with sync_session_factory() as _s:
+                        _admins = _s.execute(
+                            _sel(_User).where(_User.email.in_(list(_ADMINS)))
+                        ).scalars().all()
+                    _n = 0
+                    for _u in _admins:
+                        if _u.telegram_enabled and _u.telegram_chat_id:
+                            _tg1(body, _u.telegram_chat_id, parse_mode="HTML")
+                            _n += 1
+                    logger.info("2H RTH backfill %s -> %d founder chat(s)", label, _n)
+                    return _n
+                except Exception:
+                    logger.exception("2H RTH backfill send failed: %s", label)
+                    return 0
+
+            def _backfill_2h_rth() -> None:
+                from datetime import datetime as _dt2
+                now = _dt2.now(_pytz.timezone("America/New_York"))
+                if now.weekday() >= 5:  # weekend — nothing to backfill
+                    return
+                sd = now.strftime("%Y-%m-%d")
+                now_min = now.hour * 60 + now.minute
+                for idx, et_h, et_m, cst, rng, is_final in _C2H_RTH_SCHEDULE:
+                    if now_min <= (et_h * 60 + et_m):
+                        continue  # not closed yet — the live cron will handle it
+                    tag = f"{et_h:02d}{et_m:02d}"
+                    if not _c2h_rth_claim(tag, sd):
+                        continue  # live cron already sent it
+                    body = _c2h_rth_body(idx, et_h, et_m, cst, rng, is_final, backfill=True)
+                    _send_2h_rth_founder(body, f"2hRTH-bf#{idx}")
+
+            _candle2h_rth_on = os.getenv("CANDLE_2H_RTH_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
+            logger.info("Candle 2H RTH pings enabled: %s", _candle2h_rth_on)
+            if _candle2h_rth_on:
+                _et_rth_tz = _pytz.timezone("America/New_York")
+                for idx, et_h, et_m, cst, rng, is_final in _C2H_RTH_SCHEDULE:
+                    scheduler.add_job(
+                        _notify_2h_rth,
+                        CronTrigger(day_of_week="mon-fri", hour=et_h, minute=et_m, timezone=_et_rth_tz),
+                        args=[idx, et_h, et_m, cst, rng, is_final],
+                        id=f"candle_2h_rth_{idx}",
+                        misfire_grace_time=120,
+                        replace_existing=True,
+                    )
+                logger.info("Registered 4 cron jobs for 2H RTH candle pings (11:30/13:30/15:30/16:00 ET, broadcast)")
+                try:
+                    _backfill_2h_rth()  # one-shot: today's already-passed closes, founder-only
+                except Exception:
+                    logger.exception("2H RTH backfill run failed")
+
             # ── Hourly LEVELS agent (user 2026-08-02) — AI read of WHERE SPY sits vs its FULL structural
             # stack: PDH/PDL, PWH/PWL, PMH/PML, PQH/PQL, the last two 4H candle H/L, and the MA stack.
             # SPY ONLY, during RTH (user 2026-08-03: dropped the BTC weekend test). Opt-in via the
