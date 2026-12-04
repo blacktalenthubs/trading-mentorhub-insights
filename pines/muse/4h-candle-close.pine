@@ -1,4 +1,13 @@
 //@version=6
+// 4h-candle-close v2026.12.04.5 — SIGNAL TAGS REDESIGNED (the old two-line tags
+//   were busy and could not be switched per side — they are drawings, not
+//   plots, so TV's Style tab has no checkbox for them): a "Signal tags" input
+//   picks Arrows (default — a small buy/sell arrow on the candle, no text),
+//   Labels (the old text tags) or Off; separate "Show LONG tags" / "Show SHORT
+//   tags" inputs switch each side's markers; and only the FIRST tag per level
+//   per day is drawn, so a level can't flood the chart. The alert() path is
+//   unchanged — every qualifying signal still alerts (cooldown-gated); these
+//   settings only govern what is drawn.
 // 4h-candle-close v2026.12.04.4 — SIGNAL LABEL SIZE: the LONG / SHORT tags now
 //   default to Tiny (they were fixed at Small) and a "Signal label size" input
 //   in the Level signals group lets you pick Tiny / Small / Normal.
@@ -98,9 +107,9 @@
 //     • Session = "Chart session" → it follows whatever session the chart is on
 //       (RTH gives 4H bars anchored to the regular-session open instead).
 //   The version is in the indicator title: if the legend doesn't read
-//   v2026.12.04.4, the chart is running an older copy.
+//   v2026.12.04.5, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-candle-close · v2026.12.04.4", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-candle-close · v2026.12.04.5", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 sessMode = input.string("24h (UTC)", "4H grid", options = ["24h (UTC)", "Chart session"], tooltip = "24h (UTC): the 4H candle is anchored to 00:00 UTC (closes at 04:00/08:00/12:00/16:00/20:00/24:00 UTC), regardless of the chart's session — matches the server-side 4H Telegram ping. Chart session: follow the chart's own session (RTH gives regular-session 4H bars).")
 alertsOn = input.bool(true,  "Fire an alert() on each 4H close", tooltip = "ON = emit one alert() the moment a 4H candle closes. Bind ONE alert on this indicator with 'Any alert() call' and point its webhook / notification wherever you want the ping.")
@@ -148,6 +157,9 @@ sigMinStop = input.float(0.08, "Min stop distance (%)", minval = 0.0, step = 0.0
 c_sigL = input.color(#26A69A, "Long colour", inline = "sig", group = gS)
 c_sigS = input.color(#EF5350, "Short colour", inline = "sig", group = gS)
 sigLblSize = input.string("Tiny", "Signal label size", options = ["Tiny", "Small", "Normal"], group = gS, tooltip = "Size of the on-chart LONG / SHORT tags. Default Tiny — smaller than v.19's fixed Small.")
+sigMode = input.string("Arrows", "Signal tags", options = ["Arrows", "Labels", "Off"], group = gS, tooltip = "Arrows: a small buy (up) / sell (down) arrow on the candle, no text — the clean read. Labels: the old two-line text tags. Off: no markers at all. Alerts are unaffected by this setting.")
+showLongTags = input.bool(true, "Show LONG tags", group = gS, tooltip = "Draw markers for LONG signals. (The tags are drawings, not plots, so this input is their on/off switch — the Style tab has no checkbox for them.)")
+showShortTags = input.bool(true, "Show SHORT tags", group = gS, tooltip = "Draw markers for SHORT signals. Same switch as the LONG one, for the short side.")
 
 // ── Detect the 4H roll ──────────────────────────────────────────────
 // time(tf, session, tz) returns the OPEN time of the tf-bar the current chart
@@ -316,6 +328,10 @@ string confTxt = confHi and confLo ? "★ STRONG — pre H & pre L match prior" 
 [c10, h10, l10, c10p, tc10] = request.security(syminfo.tickerid, "10", [close[1], high[1], low[1], close[2], time_close[1]], lookahead = barmerge.lookahead_on)
 bool newTen = not na(tc10) and ta.change(tc10) != 0
 var int[] sigLastT = array.from(0, 0, 0)
+var bool[] sigTagged = array.from(false, false, false)   // first tag per level drawn today?
+if newPre   // the levels just rolled — a new day of tags
+    for j = 0 to 2
+        array.set(sigTagged, j, false)
 f_sigStop(float e, float s) => not na(e) and not na(s) and e != 0.0 and math.abs(e - s) / e * 100.0 >= sigMinStop
 f_sigsize(string s) => s == "Tiny" ? size.tiny : s == "Normal" ? size.normal : size.small
 if showSig and newTen and not na(c10) and not na(c10p) and not na(h10) and not na(l10)
@@ -334,7 +350,11 @@ if showSig and newTen and not na(c10) and not na(c10p) and not na(h10) and not n
                     array.set(sigLastT, i, time)
                     string dir = lng ? "LONG" : "SHORT"
                     color cc = lng ? c_sigL : c_sigS
-                    label.new(bar_index, lng ? low : high, dir + " " + nm + "\n" + str.tostring(entry, format.mintick), xloc = xloc.bar_index, style = lng ? label.style_label_up : label.style_label_down, color = cc, textcolor = color.new(color.white, 0), size = f_sigsize(sigLblSize), yloc = lng ? yloc.belowbar : yloc.abovebar)
+                    bool sideOn = lng ? showLongTags : showShortTags
+                    if sigMode != "Off" and sideOn and not array.get(sigTagged, i)
+                        array.set(sigTagged, i, true)
+                        string txt = sigMode == "Labels" ? dir + " " + nm + "\n" + str.tostring(entry, format.mintick) : ""
+                        label.new(bar_index, lng ? low : high, txt, xloc = xloc.bar_index, style = lng ? label.style_label_up : label.style_label_down, color = cc, textcolor = color.new(color.white, 0), size = f_sigsize(sigLblSize), yloc = lng ? yloc.belowbar : yloc.abovebar)
                     if sigAlerts
                         string rule = lng ? "fourh_breakup" : "fourh_reject"
                         alert('{"symbol":"' + syminfo.ticker + '","exchange":"' + syminfo.prefix + '","price":"' + str.tostring(entry, format.mintick) + '","rule":"' + rule + '","direction":"' + (lng ? "BUY" : "SHORT") + '","interval":"10","entry":"' + str.tostring(entry, format.mintick) + '","stop":"' + str.tostring(stop, format.mintick) + '","level":"' + nm + '"}', alert.freq_once_per_bar)
