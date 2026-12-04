@@ -1762,26 +1762,43 @@ async def lifespan(app: FastAPI):
                 (4, 16, 0,  "15:00 CST", "15:30-16:00", True),
             ]
 
-            def _c2h_rth_body(idx: int, et_h: int, et_m: int, cst: str, rng: str, is_final: bool, backfill: bool = False) -> str:
+            def _c2h_rth_body(idx: int, et_h: int, et_m: int, cst: str, rng: str, is_final: bool,
+                              backfill: bool = False, spy_ctx: str = "") -> str:
                 head = ("2H candle 4 of 4 — session close (16:00 ET)" if is_final
                         else f"2H candle {idx} of 4 closed")
                 pre = "🧪 (backfill) " if backfill else "⏰ "
+                ctx_line = f"{spy_ctx}\n" if spy_ctx else ""
                 return (
                     f"<b>{pre}{head}</b>\n"
                     f"{et_h:02d}:{et_m:02d} ET ({cst}) · regular session\n"
                     f"Candle {idx}: {rng} ET\n"
+                    f"{ctx_line}"
                     f"Trade the new 2H candle — review your charts."
                 )
+
+            def _spy_2h_ctx(et_h: int, et_m: int, sd: str) -> str:
+                """SPY 2H structure line as of this candle's close (sd = YYYY-MM-DD)."""
+                try:
+                    from datetime import datetime as _dt3
+                    from analytics.spy_2h_context import context_line
+                    as_of = _dt3.strptime(sd, "%Y-%m-%d").replace(hour=et_h, minute=et_m)
+                    return context_line(as_of)
+                except Exception:
+                    logger.exception("2H RTH: SPY context failed")
+                    return ""
 
             def _c2h_rth_claim(tag: str, sd: str) -> bool:
                 """Claim (kind=c2h_rth_<tag>, session_date) once per day; True if WE claimed it."""
                 try:
                     from sqlalchemy import text
                     with sync_session_factory() as db:
+                        # Claim prefix carries a content version ("ctx") so adding the SPY
+                        # context re-fires today's backfill once with the new content instead
+                        # of being blocked by the plain-ping rows from the prior deploy.
                         res = db.execute(text(
                             "INSERT INTO market_reports (kind, session_date, body, created_at) "
                             "VALUES (:k, :sd, '', now()) ON CONFLICT (kind, session_date) DO NOTHING"
-                        ), {"k": f"c2h_rth_{tag}", "sd": sd})
+                        ), {"k": f"c2h_rth_ctx_{tag}", "sd": sd})
                         db.commit()
                         return res.rowcount == 1
                 except Exception:
@@ -1795,7 +1812,8 @@ async def lifespan(app: FastAPI):
                 if not _c2h_rth_claim(tag, sd):
                     logger.info("2H RTH %s already sent today — skip", tag)
                     return
-                body = _c2h_rth_body(idx, et_h, et_m, cst, rng, is_final)
+                body = _c2h_rth_body(idx, et_h, et_m, cst, rng, is_final,
+                                     spy_ctx=_spy_2h_ctx(et_h, et_m, sd))
                 _broadcast_telegram(body, f"2hRTH#{idx}", None)
 
             def _send_2h_rth_founder(body: str, label: str) -> int:
@@ -1832,7 +1850,8 @@ async def lifespan(app: FastAPI):
                     tag = f"{et_h:02d}{et_m:02d}"
                     if not _c2h_rth_claim(tag, sd):
                         continue  # live cron already sent it
-                    body = _c2h_rth_body(idx, et_h, et_m, cst, rng, is_final, backfill=True)
+                    body = _c2h_rth_body(idx, et_h, et_m, cst, rng, is_final, backfill=True,
+                                         spy_ctx=_spy_2h_ctx(et_h, et_m, sd))
                     _send_2h_rth_founder(body, f"2hRTH-bf#{idx}")
 
             _candle2h_rth_on = os.getenv("CANDLE_2H_RTH_ENABLED", "true").strip().lower() in ("1", "true", "yes", "on")
