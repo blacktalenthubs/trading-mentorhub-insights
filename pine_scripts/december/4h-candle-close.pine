@@ -1,4 +1,6 @@
 //@version=6
+// 4h-candle-close v2026.12.03.7 — RTH open line now cuts THROUGH price (extend.both,
+//   full-width) and its price tag is pinned to the RIGHT edge of the chart, on the line.
 // 4h-candle-close v2026.12.03.6 — removed the per-candle ▲ close-marker (not needed;
 //   on a 4H chart it sat under every bar). The chart now shows only the RTH open line;
 //   the 4H close lives in the HUD + the alert. (HUD note: the countdown advances on
@@ -33,9 +35,9 @@
 //     • Session = "Chart session" → it follows whatever session the chart is on
 //       (RTH gives 4H bars anchored to the regular-session open instead).
 //   The version is in the indicator title: if the legend doesn't read
-//   v2026.12.03.6, the chart is running an older copy.
+//   v2026.12.03.7, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-candle-close · v2026.12.03.6", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-candle-close · v2026.12.03.7", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 sessMode = input.string("24h (UTC)", "4H grid", options = ["24h (UTC)", "Chart session"], tooltip = "24h (UTC): the 4H candle is anchored to 00:00 UTC (closes at 04:00/08:00/12:00/16:00/20:00/24:00 UTC), regardless of the chart's session — matches the server-side 4H Telegram ping. Chart session: follow the chart's own session (RTH gives regular-session 4H bars).")
 alertsOn = input.bool(true,  "Fire an alert() on each 4H close", tooltip = "ON = emit one alert() the moment a 4H candle closes. Bind ONE alert on this indicator with 'Any alert() call' and point its webhook / notification wherever you want the ping.")
@@ -67,9 +69,10 @@ bool closed4h = not na(t4open) and ta.change(t4open) != 0
 
 // ── Regular-session open LINE ───────────────────────────────────────
 // ONLY the MOST RECENT day's regular-session OPEN PRICE (the 09:30 print), as one
-// horizontal line carried to the right, so on a 24h / extended-hours chart you read
-// price against today's RTH open. When a new session opens the previous line+label
-// are DELETED (not kept), so exactly one shows at a time. time(period, session, tz)
+// FULL-WIDTH horizontal line (extend.both) that cuts through the price, so on a 24h
+// / extended-hours chart you read price against today's RTH open. Its price TAG is
+// pinned to the RIGHT edge (on the line). When a new session opens the previous
+// line+label are DELETED, so exactly one shows at a time. time(period, session, tz)
 // is na outside the window, so the first in-session bar is the RTH open.
 f_lstyle(string s) => s == "dashed" ? line.style_dashed : s == "dotted" ? line.style_dotted : line.style_solid
 // WHEN: the first chart bar inside the regular window (precise, no lookahead).
@@ -81,12 +84,17 @@ rthTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
 float rOpen = request.security(rthTkr, "D", open, lookahead = barmerge.lookahead_on)
 var line  rthLine = na
 var label rthLbl  = na
+var float rthY    = na
 if rthOpen and not na(rOpen)
     line.delete(rthLine)    // drop the previous day's line/label — keep only the latest
     label.delete(rthLbl)
-    rthLine := line.new(bar_index, rOpen, bar_index + 1, rOpen, xloc = xloc.bar_index, extend = extend.right, color = c_rth, width = widthRth, style = f_lstyle(styleRth))
+    rthY := rOpen
+    rthLine := line.new(bar_index, rOpen, bar_index + 1, rOpen, xloc = xloc.bar_index, extend = extend.both, color = c_rth, width = widthRth, style = f_lstyle(styleRth))
     if rthLabel
-        rthLbl := label.new(bar_index, rOpen, "RTH open " + str.tostring(rOpen, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(c_rth, 15), textcolor = color.new(color.white, 0), size = size.tiny, yloc = yloc.price)
+        rthLbl := label.new(bar_index, rOpen, "RTH open " + str.tostring(rOpen, format.mintick), xloc = xloc.bar_index, style = label.style_label_right, color = color.new(c_rth, 15), textcolor = color.new(color.white, 0), size = size.tiny, yloc = yloc.price)
+// Keep the tag at the RIGHT edge (on the line), following the last bar.
+if not na(rthLbl) and barstate.islast
+    label.set_xy(rthLbl, bar_index, rthY)
 
 // ── Countdown HUD ───────────────────────────────────────────────────
 // Count down to the NEXT 4H boundary from the LIVE clock (timenow), not from the
