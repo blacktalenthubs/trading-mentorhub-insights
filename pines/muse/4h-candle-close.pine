@@ -1,4 +1,10 @@
 //@version=6
+// 4h-candle-close v2026.12.04.10 — RTH OPEN LINE REMOVED COMPLETELY (Victor's
+//   word, mid-session: the back-and-forth over the line was costing market
+//   hours). The line, its label, its switch and its style inputs are gone.
+//   The RTH open VALUE stays in the data — the HUD bias row and the level
+//   signals still read it, and the open-candle arrow still marks 09:30 —
+//   it is simply never drawn as a line again.
 // 4h-candle-close v2026.12.04.9 — SETTINGS CONSOLIDATED + RTH LINE SELF-HEALS.
 //   (1) The RTH open LINE could go stale: it was only redrawn when the chart
 //   bars crossed into the session, and on Victor's indicative feed that trigger
@@ -148,9 +154,9 @@
 //     • Session = "Chart session" → it follows whatever session the chart is on
 //       (RTH gives 4H bars anchored to the regular-session open instead).
 //   The version is in the indicator title: if the legend doesn't read
-//   v2026.12.04.9, the chart is running an older copy.
+//   v2026.12.04.10, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-candle-close · v2026.12.04.9", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-candle-close · v2026.12.04.10", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 sessMode = input.string("24h (UTC)", "4H grid", options = ["24h (UTC)", "Chart session"], tooltip = "24h (UTC): the 4H candle is anchored to 00:00 UTC (closes at 04:00/08:00/12:00/16:00/20:00/24:00 UTC), regardless of the chart's session — matches the server-side 4H Telegram ping. Chart session: follow the chart's own session (RTH gives regular-session 4H bars).")
 alertsOn = input.bool(true,  "Fire an alert() on each 4H close", tooltip = "ON = emit one alert() the moment a 4H candle closes. Bind ONE alert on this indicator with 'Any alert() call' and point its webhook / notification wherever you want the ping.")
@@ -159,8 +165,7 @@ gL = "Levels — pre-RTH range + RTH open (one bundle)"
 showPre      = input.bool(true, "Pre-RTH lines (H / L / C)", group = gL, tooltip = "The 4H candle just BEFORE the one that trades into the RTH open (the ~07:00 ET candle): its HIGH, LOW and CLOSE as horizontal levels — the range you trade the RTH-bound candle against. One per day; it rolls when the RTH-bound candle opens. Uncheck to hide the lines.")
 showPreClose = input.bool(true, "Include the pre-RTH CLOSE line", group = gL)
 showPriorPre = input.bool(true, "Prior pre-RTH lines (H / L only)", group = gL, tooltip = "When the lines roll to the new pre-RTH candle, the candle we roll FROM keeps its HIGH and LOW on the chart — the deeper range, so you can see whether today is still trading inside it. Context only: it never fires signals.")
-showRth  = input.bool(true,  "RTH open line", group = gL, tooltip = "One horizontal line at the regular session's open price (the 09:30 print), carried across the day so you read price against today's open. THIS switch is its on/off — the line is a drawing, so the chart's Style tab has no checkbox for it. Uncheck to hide it.")
-showLbls = input.bool(true, "Labels on the lines", group = gL, tooltip = "One switch for every level label: pre H / L / C, prior pre H / L and the RTH open tag.")
+showLbls = input.bool(true, "Labels on the lines", group = gL, tooltip = "One switch for every level label: pre H / L / C and prior pre H / L.")
 lvlLblSize = input.string("Tiny", "Label size", options = ["Tiny", "Small", "Normal"], group = gL)
 c_preHi  = input.color(#EF5350, "Pre high", inline = "pre", group = gL)
 c_preLo  = input.color(#26A69A, "Pre low",  inline = "pre", group = gL)
@@ -169,9 +174,7 @@ stylePre = input.string("dashed", "Pre style / width", options = ["solid", "dash
 widthPre = input.int(2, "", minval = 1, maxval = 10, inline = "pre2", group = gL)
 stylePrior = input.string("dotted", "Prior style / width", options = ["solid", "dashed", "dotted"], inline = "prior2", group = gL)
 widthPrior = input.int(1, "", minval = 1, maxval = 10, inline = "prior2", group = gL)
-c_rth    = input.color(#42A5F5, "RTH colour", inline = "rth", group = gL)
-styleRth = input.string("solid", "", options = ["solid", "dashed", "dotted"], inline = "rth", group = gL)
-widthRth = input.int(3, "", minval = 1, maxval = 10, inline = "rth", group = gL)
+c_rth    = input.color(#42A5F5, "Arrow colour", group = gL)
 confTol = input.float(0.15, "Confluence tolerance (%) — current vs prior level", minval = 0.0, step = 0.05, group = gL, tooltip = "When a current pre H or pre L sits within this % of the prior candle's same-side level, the shared edge is flagged as a STRONG level: the current line goes bold, its tag gains a star, and the HUD names the match.")
 showRthArrow = input.bool(true, "Arrow on the RTH-open candle (15m & lower)", group = gL, tooltip = "An up arrow under the 09:30 candle — the first candle of the regular session. Only shown on 15-minute and finer timeframes, where that candle exists; hidden on 1h/2h/4h so it doesn't mark every day's open bar.")
 rthSess  = input.session("0930-1600", "Regular session", group = gL, tooltip = "The regular trading hours for this symbol. US equities = 0930-1600.")
@@ -183,7 +186,7 @@ hudPos  = input.string("Top Right", "HUD position", options = ["Top Right", "Top
 hudSize = input.string("Large", "HUD text size", options = ["Tiny", "Small", "Normal", "Large", "Huge"], group = gHud)
 c_hudBg = input.color(#1E1E1E, "HUD background", inline = "hud", group = gHud)
 c_hudTx = input.color(#FFB300, "HUD countdown colour", inline = "hud", group = gHud)
-showBias = input.bool(true, "Bias row + RTH line tint (price vs RTH open)", group = gHud, tooltip = "Reads price against TODAY'S RTH open: BULLISH when price is above it (continuation / dip-buy bias), BEARISH below (fade bias). Adds a HUD row with the % distance and tints the RTH open line green/red by side.")
+showBias = input.bool(true, "Bias row (price vs RTH open)", group = gHud, tooltip = "Reads price against TODAY'S RTH open: BULLISH when price is above it (continuation / dip-buy bias), BEARISH below (fade bias). Adds a HUD row with the % distance.")
 c_bull   = input.color(#26A69A, "Bullish colour", inline = "bias", group = gHud)
 c_bear   = input.color(#EF5350, "Bearish colour", inline = "bias", group = gHud)
 showTrend = input.bool(true, "Range status row (RANGE / BREAKING UP / DOWN)", group = gHud, tooltip = "Adds a HUD row reading price against the pre-RTH candle's range: INSIDE it = RANGE (buy the low, sell the top); ABOVE its high = BREAKING UP; BELOW its low = BREAKING DOWN. Tells you which playbook the new candle is setting up.")
@@ -226,12 +229,6 @@ extTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.extended)
 // One drawing routine per set, shared by the roll, the self-heal and the
 // toggle-repair paths, so a line looks the same however it got drawn.
 // The functions only create and return handles — they never touch globals.
-f_drawRth(float y, bool withLbl) =>
-    line ln = line.new(bar_index - 1, y, bar_index, y, xloc = xloc.bar_index, extend = extend.left, color = c_rth, width = widthRth, style = f_lstyle(styleRth))
-    label lb = na
-    if withLbl
-        lb := label.new(bar_index, y, "RTH open " + str.tostring(y, format.mintick), xloc = xloc.bar_index, style = label.style_label_right, color = color.new(c_rth, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
-    [ln, lb]
 f_drawCur(float hi, float lo, float cl, bool withClose, bool withLbl) =>
     line hiLn = line.new(bar_index - 1, hi, bar_index, hi, xloc = xloc.bar_index, extend = extend.left, color = c_preHi, width = widthPre, style = f_lstyle(stylePre))
     line loLn = line.new(bar_index - 1, lo, bar_index, lo, xloc = xloc.bar_index, extend = extend.left, color = c_preLo, width = widthPre, style = f_lstyle(stylePre))
@@ -268,38 +265,13 @@ plotshape(showRthArrow and rthArrowTf and rthOpen, "RTH open", shape.arrowup, lo
 // daily series — correct on any chart timeframe, not the 4H bar's own open.
 rthTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
 float rOpen = request.security(rthTkr, "D", open, lookahead = barmerge.lookahead_on)
-var line  rthLine = na
-var label rthLbl  = na
-var float rthY    = na
-var float rthDrawnY = na
+var float rthY = na
 // The level value tracks the fetched open on EVERY bar (premarket it is the
-// prior day's open; it steps to today's at 09:30) — the bias and the signals
-// read it whether or not the line is drawn.
+// prior day's open; it steps to today's at 09:30) — the bias row and the level
+// signals read it. The RTH open LINE itself was removed in v.10 at Victor's
+// word: the level still exists in the data, it just is not drawn.
 if not na(rOpen)
     rthY := rOpen
-// The DRAWING self-heals (v.9): it redraws whenever the fetched open steps to
-// a new day, instead of relying only on the chart bars' session-crossing
-// trigger — on feeds where that trigger never fires (the indicative feed) the
-// old line went stale at an old day's open. Unchecking the switch deletes the
-// line at once; checking it redraws the line at the current open.
-if not showRth and not na(rthLine)
-    line.delete(rthLine)
-    label.delete(rthLbl)
-    rthLine   := na
-    rthLbl    := na
-    rthDrawnY := na
-if showRth and not na(rOpen) and (na(rthLine) or rOpen != rthDrawnY)
-    line.delete(rthLine)    // drop the previous day's line/label — keep only the latest
-    label.delete(rthLbl)
-    [rthLine, rthLbl] = f_drawRth(rOpen, showLbls)
-    rthDrawnY := rOpen
-// The line extends LEFT (a normal full-width level) and TERMINATES on the right at
-// the current bar — never into the empty right margin. Keep its right end + tag on
-// the latest bar.
-if not na(rthLine)
-    line.set_x2(rthLine, bar_index)
-if not na(rthLbl)
-    label.set_xy(rthLbl, bar_index, rthY)
 
 // ── Bull / bear bias vs today's RTH open ────────────────────────────
 // Price above today's RTH open = BULLISH (continuation / dip-buy), below = BEARISH.
@@ -310,8 +282,6 @@ float biasPct = haveBias ? (close - rOpen) / rOpen * 100.0 : na
 color biasCol = bull ? c_bull : c_bear
 string biasTxt = not haveBias ? "" : (bull ? "▲ BULLISH " : "▼ BEARISH ") + (biasPct >= 0 ? "+" : "") + str.tostring(biasPct, "0.00") + "%"
 // Tint the RTH open line by side (overrides the base colour when bias is on).
-if showBias and not na(rthLine)
-    line.set_color(rthLine, biasCol)
 
 // ── Pre-RTH 4H candle (the one before the RTH-bound candle) ──────────
 // The RTH-bound 4H candle is the one that CONTAINS the 09:30 ET open; the candle BEFORE
@@ -399,11 +369,6 @@ if showLbls != lblDrawn
     priorLoLn := na
     priorHiLb := na
     priorLoLb := na
-    line.delete(rthLine)
-    label.delete(rthLbl)
-    rthLine   := na
-    rthLbl    := na
-    rthDrawnY := na
     lblDrawn  := showLbls
 // Toggle repair (v.9): unchecking a set deletes its lines at once; checking
 // it redraws them from the stored levels — no waiting for the next roll.
