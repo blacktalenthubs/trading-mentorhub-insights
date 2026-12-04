@@ -1,4 +1,8 @@
 //@version=6
+// 4h-candle-close v2026.12.03.18 — HUD STATUS row vs the pre-RTH range: RANGE (price
+//   inside the pre-RTH candle's high/low → buy low / sell top), BREAKING UP (above its
+//   high) or BREAKING DOWN (below its low) — tells you which playbook the new candle sets
+//   up. Toggle in the Pre-RTH settings group.
 // 4h-candle-close v2026.12.03.17 — PRE-RTH detection made anchor-independent: v.16's
 //   fixed 07:00 hour didn't match charts whose 4H candles open at 08:00 (no lines shown).
 //   Now the RTH-bound candle is found by whether 09:30 ET falls INSIDE it (open time in
@@ -61,9 +65,9 @@
 //     • Session = "Chart session" → it follows whatever session the chart is on
 //       (RTH gives 4H bars anchored to the regular-session open instead).
 //   The version is in the indicator title: if the legend doesn't read
-//   v2026.12.03.17, the chart is running an older copy.
+//   v2026.12.03.18, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-candle-close · v2026.12.03.17", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-candle-close · v2026.12.03.18", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 sessMode = input.string("24h (UTC)", "4H grid", options = ["24h (UTC)", "Chart session"], tooltip = "24h (UTC): the 4H candle is anchored to 00:00 UTC (closes at 04:00/08:00/12:00/16:00/20:00/24:00 UTC), regardless of the chart's session — matches the server-side 4H Telegram ping. Chart session: follow the chart's own session (RTH gives regular-session 4H bars).")
 alertsOn = input.bool(true,  "Fire an alert() on each 4H close", tooltip = "ON = emit one alert() the moment a 4H candle closes. Bind ONE alert on this indicator with 'Any alert() call' and point its webhook / notification wherever you want the ping.")
@@ -99,6 +103,7 @@ c_preLo  = input.color(#26A69A, "Low",  inline = "pre", group = gP)
 c_preCl  = input.color(#B0BEC5, "Close", inline = "pre", group = gP)
 stylePre = input.string("dashed", "Style / width", options = ["solid", "dashed", "dotted"], inline = "pre2", group = gP)
 widthPre = input.int(2, "", minval = 1, maxval = 10, inline = "pre2", group = gP)
+showTrend = input.bool(true, "HUD status: RANGE / BREAKING UP / DOWN (vs pre-RTH range)", group = gP, tooltip = "Adds a HUD row reading price against the pre-RTH candle's range: INSIDE it = RANGE (buy the low, sell the top); ABOVE its high = BREAKING UP; BELOW its low = BREAKING DOWN. Tells you which playbook the new candle is setting up.")
 
 // ── Detect the 4H roll ──────────────────────────────────────────────
 // time(tf, session, tz) returns the OPEN time of the tf-bar the current chart
@@ -229,12 +234,26 @@ int mm = na(remMs) ? na : int(math.floor((remMs % 3600000) / 60000.0))
 int ss = na(remMs) ? na : int(math.floor((remMs % 60000) / 1000.0))
 string cdStr = na(remMs) ? "—" : str.tostring(hh) + "h " + str.tostring(mm, "00") + "m " + str.tostring(ss, "00") + "s"
 string closeClk = na(nextCloseT) ? "" : "at " + str.format_time(nextCloseT, "HH:mm", is24 ? "GMT+0" : syminfo.timezone) + (is24 ? " UTC" : "")
-var table hud = table.new(f_hudpos(hudPos), 1, 4, border_width = 1, border_color = color.new(color.gray, 60))
+// Range / trend status vs the pre-RTH candle's range — which playbook the new candle sets up.
+bool haveRng = showTrend and not na(preHiY) and not na(preLoY)
+string rngTxt = ""
+color rngCol = color.new(color.gray, 0)
+if haveRng and close > preHiY
+    rngTxt := "▲ BREAKING UP"
+    rngCol := c_bull
+else if haveRng and close < preLoY
+    rngTxt := "▼ BREAKING DOWN"
+    rngCol := c_bear
+else if haveRng
+    rngTxt := "↔ RANGE · buy low / sell top"
+    rngCol := c_hudTx
+var table hud = table.new(f_hudpos(hudPos), 1, 5, border_width = 1, border_color = color.new(color.gray, 60))
 if showHud and barstate.islast
     table.cell(hud, 0, 0, "4H CLOSE IN", bgcolor = c_hudBg, text_color = color.new(color.gray, 0),  text_size = f_hudsize(hudSize))
     table.cell(hud, 0, 1, cdStr,         bgcolor = c_hudBg, text_color = color.new(c_hudTx, 0),      text_size = f_hudsize(hudSize))
     table.cell(hud, 0, 2, closeClk,      bgcolor = c_hudBg, text_color = color.new(color.gray, 20), text_size = size.tiny)
     table.cell(hud, 0, 3, biasTxt,       bgcolor = c_hudBg, text_color = biasCol,                    text_size = f_hudsize(hudSize))
+    table.cell(hud, 0, 4, rngTxt,        bgcolor = c_hudBg, text_color = rngCol,                     text_size = f_hudsize(hudSize))
 
 // ── Alert ───────────────────────────────────────────────────────────
 // Fires once, in realtime, at the instant the 4H candle rolls. Plain readable
