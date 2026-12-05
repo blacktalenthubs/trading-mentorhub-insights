@@ -1,5 +1,5 @@
 //@version=5
-// four-lines v2026.12.05.2 — version is in the indicator title too: if the chart legend
+// four-lines v2026.12.05.3 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
 // THE FOUR LINES — who is in control (Victor, 2026-12-05, his words):
@@ -11,28 +11,30 @@
 //
 // DAILY SETUP (Victor, 2026-12-05): "for each day we setup for tomorrow —
 // we draw Thursday lines to prepare for Friday market. I am on 24h charts."
-// So the four lines are FROZEN per day: at the day roll (midnight ET, the
-// 24h chart's day) the map is locked from the swings known at the prior
-// day's end, drawn across the new day only, and traded all day. It does not
-// update intraday. The next day gets a fresh map from that day's swings.
+// The four lines are FROZEN per day: at the day roll (midnight ET, the 24h
+// chart's day) the map locks from the swings known at the prior day's end,
+// draws across the new day only, and trades all day. No intraday updates.
+//
+// v.3 FIX (Victor's live check, 2026-12-05: "the thursday lines for some is
+// good for some is a miss"): SPY's map was exact, but PANW still showed
+// WEDNESDAY's lines on Friday — v.2 froze all-or-nothing, so when one line
+// of the four could not be found at the roll (a name running to fresh highs
+// has no "next high above"), the old map silently stayed. v.3 freezes
+// whatever exists at every roll: the prev high / prev low pair always
+// updates, and each outer line is drawn only when it exists. When there is
+// no swing high above the prev high, the HUD says so — open sky, no line.
 //
 //   • Built for the 1H chart on 24h data. Swings are confirmed pivots only —
 //     a pivot is used after its right-side bars print, so nothing repaints.
 //     A swing in the last few hours of a day confirms after the roll and
 //     lands in the NEXT day's map, not the one being drawn.
-//   • PREV HIGH / PREV LOW = the most recent confirmed swing high and low
-//     looking left at the prior day's end. NEXT HIGH = the first swing high
-//     further left ABOVE the prev high. NEXT LOW = the first swing low
-//     further left BELOW the prev low.
-//   • Control, in plain words, judged off the last close against the
-//     frozen lines:
+//   • Control, in plain words, judged off the last close vs the frozen map:
 //       price up between the two top lines   → SELLERS IN CONTROL (his rule)
 //       price down between the two low lines → BUYERS IN CONTROL (the mirror)
 //       price between prev low and prev high → INSIDE THE LAST RANGE
 //       price over the top / under the bottom → the map broke.
-//   • Nothing else is drawn. Four lines and the verdict — that is the chart.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("Four Lines — who is in control v2026.12.05.2", shorttitle = "Four Lines v2026.12.05.2", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
+indicator("Four Lines — who is in control v2026.12.05.3", shorttitle = "Four Lines v2026.12.05.3", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
 
 // ── Inputs ──
 grpS = "Swings"
@@ -63,7 +65,7 @@ if not na(pl)
         array.shift(loP)
         array.shift(loB)
 
-// ── The live map, read off the pivot record (this is what gets frozen) ──
+// ── The live map: prev pair always; each outer line only when it exists ──
 nH = array.size(hiP)
 nL = array.size(loP)
 float livePH = nH > 0 ? array.get(hiP, nH - 1) : na
@@ -80,9 +82,9 @@ if nL >= 2 and not na(livePL)
         if array.get(loP, i) < livePL
             liveNL := array.get(loP, i)
             break
-liveOn = not na(liveNH) and not na(livePH) and not na(livePL) and not na(liveNL) and livePH > livePL
+livePair = not na(livePH) and not na(livePL) and livePH > livePL
 
-// ── The daily freeze: at the ET day roll, lock the map for the new day ──
+// ── The daily freeze: at the ET day roll, lock what exists for the new day ──
 f_dowName(d) =>
     d == 1 ? "Sunday" : d == 2 ? "Monday" : d == 3 ? "Tuesday" : d == 4 ? "Wednesday" : d == 5 ? "Thursday" : d == 6 ? "Friday" : "Saturday"
 
@@ -93,36 +95,45 @@ var float  fNL = na
 var int    fStartBar = na
 var string fFrom = ""
 newDay = bar_index > 0 and dayofmonth(time, "America/New_York") != dayofmonth(time[1], "America/New_York")
-if newDay and liveOn
+if newDay and livePair
     fNH := liveNH
     fPH := livePH
     fPL := livePL
     fNL := liveNL
     fStartBar := bar_index
     fFrom := f_dowName(dayofweek(time[1], "America/New_York"))
-frozenOn = not na(fNH) and not na(fPH) and not na(fPL) and not na(fNL) and fPH > fPL
+frozenOn = not na(fPH) and not na(fPL)
+hasNH = frozenOn and not na(fNH)
+hasNL = frozenOn and not na(fNL)
 
 // ── Who is in control — plain words, off the last close vs the frozen map ──
 string zoneTxt = "NO MAP YET — the first full day on the chart sets it"
 color  zoneCol = color.silver
 if frozenOn
-    if close >= fNH
+    if hasNH and close >= fNH
         zoneTxt := "BUYERS TOOK THE TOP LINE — price is over all four lines"
         zoneCol := color.new(#2e7d32, 0)
     else if close >= fPH
-        zoneTxt := "SELLERS IN CONTROL — price is at the top two lines"
-        zoneCol := color.new(#b71c1c, 0)
+        if hasNH
+            zoneTxt := "SELLERS IN CONTROL — price is at the top two lines"
+            zoneCol := color.new(#b71c1c, 0)
+        else
+            zoneTxt := "BUYERS BROKE THE PREV HIGH — no higher line to the left"
+            zoneCol := color.new(#2e7d32, 0)
     else if close > fPL
         zoneTxt := "NO ONE IN CONTROL — price is inside the last swing range"
         zoneCol := color.new(#FF9800, 0)
-    else if close > fNL
+    else if hasNL and close > fNL
         zoneTxt := "BUYERS IN CONTROL — price is at the bottom two lines"
         zoneCol := color.new(#2e7d32, 0)
-    else
+    else if hasNL
         zoneTxt := "SELLERS TOOK THE BOTTOM LINE — price is under all four lines"
         zoneCol := color.new(#b71c1c, 0)
+    else
+        zoneTxt := "SELLERS BROKE THE PREV LOW — no lower line to the left"
+        zoneCol := color.new(#b71c1c, 0)
 
-// ── Drawing: the frozen four, from today's first bar to the tags ──
+// ── Drawing: the frozen lines, from today's first bar to the tags ──
 var line  lnNH = na
 var line  lnPH = na
 var line  lnPL = na
@@ -134,16 +145,22 @@ var label lbNL = na
 cHi  = color.new(#b71c1c, 0)
 cLo  = color.new(#2e7d32, 0)
 if frozenOn
-    // Fan the tags right when two lines sit close, so the words never stack.
+    // Fan the tags right when two drawn lines sit close, so words never stack.
     offNH = tagBars
-    offPH = math.abs(fPH - fNH) <= fNH * 0.005 ? offNH + 7 : tagBars
+    offPH = hasNH and math.abs(fPH - fNH) <= fNH * 0.005 ? offNH + 7 : tagBars
     offPL = math.abs(fPL - fPH) <= fPH * 0.005 ? offPH + 7 : tagBars
-    offNL = math.abs(fNL - fPL) <= fPL * 0.005 ? offPL + 7 : tagBars
-    if na(lnNH)
-        lnNH := line.new(fStartBar, fNH, bar_index + offNH, fNH, xloc = xloc.bar_index, color = cHi, width = 1, style = line.style_dashed)
-    else
-        line.set_xy1(lnNH, fStartBar, fNH)
-        line.set_xy2(lnNH, bar_index + offNH, fNH)
+    offNL = hasNL ? (math.abs(fNL - fPL) <= fPL * 0.005 ? offPL + 7 : tagBars) : tagBars
+    if hasNH
+        if na(lnNH)
+            lnNH := line.new(fStartBar, fNH, bar_index + offNH, fNH, xloc = xloc.bar_index, color = cHi, width = 1, style = line.style_dashed)
+        else
+            line.set_xy1(lnNH, fStartBar, fNH)
+            line.set_xy2(lnNH, bar_index + offNH, fNH)
+        if na(lbNH)
+            lbNH := label.new(bar_index + offNH, fNH, "NEXT HIGH " + str.tostring(fNH, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 25), textcolor = color.white, size = size.small, yloc = yloc.price)
+        else
+            label.set_xy(lbNH, bar_index + offNH, fNH)
+            label.set_text(lbNH, "NEXT HIGH " + str.tostring(fNH, format.mintick))
     if na(lnPH)
         lnPH := line.new(fStartBar, fPH, bar_index + offPH, fPH, xloc = xloc.bar_index, color = cHi, width = 2)
     else
@@ -154,16 +171,6 @@ if frozenOn
     else
         line.set_xy1(lnPL, fStartBar, fPL)
         line.set_xy2(lnPL, bar_index + offPL, fPL)
-    if na(lnNL)
-        lnNL := line.new(fStartBar, fNL, bar_index + offNL, fNL, xloc = xloc.bar_index, color = cLo, width = 1, style = line.style_dashed)
-    else
-        line.set_xy1(lnNL, fStartBar, fNL)
-        line.set_xy2(lnNL, bar_index + offNL, fNL)
-    if na(lbNH)
-        lbNH := label.new(bar_index + offNH, fNH, "NEXT HIGH " + str.tostring(fNH, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 25), textcolor = color.white, size = size.small, yloc = yloc.price)
-    else
-        label.set_xy(lbNH, bar_index + offNH, fNH)
-        label.set_text(lbNH, "NEXT HIGH " + str.tostring(fNH, format.mintick))
     if na(lbPH)
         lbPH := label.new(bar_index + offPH, fPH, "PREV HIGH " + str.tostring(fPH, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 10), textcolor = color.white, size = size.small, yloc = yloc.price)
     else
@@ -174,13 +181,19 @@ if frozenOn
     else
         label.set_xy(lbPL, bar_index + offPL, fPL)
         label.set_text(lbPL, "PREV LOW " + str.tostring(fPL, format.mintick))
-    if na(lbNL)
-        lbNL := label.new(bar_index + offNL, fNL, "NEXT LOW " + str.tostring(fNL, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cLo, 25), textcolor = color.white, size = size.small, yloc = yloc.price)
-    else
-        label.set_xy(lbNL, bar_index + offNL, fNL)
-        label.set_text(lbNL, "NEXT LOW " + str.tostring(fNL, format.mintick))
+    if hasNL
+        if na(lnNL)
+            lnNL := line.new(fStartBar, fNL, bar_index + offNL, fNL, xloc = xloc.bar_index, color = cLo, width = 1, style = line.style_dashed)
+        else
+            line.set_xy1(lnNL, fStartBar, fNL)
+            line.set_xy2(lnNL, bar_index + offNL, fNL)
+        if na(lbNL)
+            lbNL := label.new(bar_index + offNL, fNL, "NEXT LOW " + str.tostring(fNL, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cLo, 25), textcolor = color.white, size = size.small, yloc = yloc.price)
+        else
+            label.set_xy(lbNL, bar_index + offNL, fNL)
+            label.set_text(lbNL, "NEXT LOW " + str.tostring(fNL, format.mintick))
 
-// ── HUD: whose lines these are, and the verdict ──
+// ── HUD: whose lines these are, the verdict, and the map in words ──
 var table hud = showHud ? table.new(position.top_right, 2, 3, bgcolor = color.new(#0d1318, 5), frame_color = color.new(color.gray, 60), frame_width = 1, border_color = color.new(color.gray, 85), border_width = 1) : na
 if showHud and barstate.islast
     table.cell(hud, 0, 0, "Lines", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
@@ -188,5 +201,5 @@ if showHud and barstate.islast
     table.cell(hud, 0, 1, "Control", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
     table.cell(hud, 1, 1, zoneTxt, text_color = zoneCol, text_size = size.small, text_halign = text.align_right)
     table.cell(hud, 0, 2, "Map", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
-    mapTxt = frozenOn ? "Next high " + str.tostring(fNH, format.mintick) + " · Prev high " + str.tostring(fPH, format.mintick) + " · Prev low " + str.tostring(fPL, format.mintick) + " · Next low " + str.tostring(fNL, format.mintick) : "Waiting for the first day roll"
+    mapTxt = frozenOn ? (hasNH ? "Next high " + str.tostring(fNH, format.mintick) : "Next high: none above") + " · Prev high " + str.tostring(fPH, format.mintick) + " · Prev low " + str.tostring(fPL, format.mintick) + " · " + (hasNL ? "Next low " + str.tostring(fNL, format.mintick) : "Next low: none below") : "Waiting for the first day roll"
     table.cell(hud, 1, 2, mapTxt, text_color = color.white, text_size = size.small, text_halign = text.align_right)
