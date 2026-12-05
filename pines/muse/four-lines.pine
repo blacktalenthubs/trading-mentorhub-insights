@@ -1,0 +1,167 @@
+//@version=5
+// four-lines v2026.12.05.1 — version is in the indicator title too: if the chart legend
+// does not show this exact version, the chart is running an older copy.
+// ─────────────────────────────────────────────────────────────────────────────
+// THE FOUR LINES — who is in control (Victor, 2026-12-05, his words):
+// "It took me 13 years to figure this out. I look to the left on the one-hour
+// chart and mark the previous swing high and the previous swing low. Then I
+// look to the left and mark the next high above that and the next low below
+// it. These four lines show me who is in control of the market. That's my
+// whole chart. If the price is at the top two lines, sellers are in control."
+//
+//   • Built for the 1H chart. Swings are confirmed pivots only — a pivot is
+//     used after its right-side bars print, so the map never repaints.
+//   • PREV HIGH / PREV LOW = the most recent confirmed swing high and low
+//     looking left. NEXT HIGH = the first swing high further left that sits
+//     ABOVE the prev high. NEXT LOW = the first swing low further left that
+//     sits BELOW the prev low. Each line starts at the bar that made the
+//     swing, so you can see where it came from.
+//   • Control, in plain words, judged off the last close:
+//       price up between the two top lines  → SELLERS IN CONTROL (his rule)
+//       price down between the two low lines → BUYERS IN CONTROL (the mirror)
+//       price between prev low and prev high → INSIDE THE LAST RANGE
+//       price over the top line / under the bottom line → the map broke.
+//   • Nothing else is drawn. Four lines and the verdict — that is the chart.
+// ─────────────────────────────────────────────────────────────────────────────
+indicator("Four Lines — who is in control v2026.12.05.1", shorttitle = "Four Lines v2026.12.05.1", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
+
+// ── Inputs ──
+grpS = "Swings"
+pivL = input.int(5, "Swing pivot bars left",  minval = 2, group = grpS, tooltip = "Use on a 1-hour chart. A swing counts only after this many bars on each side — no repainting.")
+pivR = input.int(5, "Swing pivot bars right", minval = 2, group = grpS)
+grpD = "Display"
+tagBars = input.int(8, "Tag distance (bars)", minval = 2, group = grpD)
+showHud = input.bool(true, "Show HUD", group = grpD)
+
+// ── Confirmed pivots, kept in the order they printed ──
+var float[] hiP = array.new_float()
+var int[]   hiB = array.new_int()
+var float[] loP = array.new_float()
+var int[]   loB = array.new_int()
+
+ph = ta.pivothigh(high, pivL, pivR)
+pl = ta.pivotlow(low, pivL, pivR)
+if not na(ph)
+    array.push(hiP, ph)
+    array.push(hiB, bar_index - pivR)
+    if array.size(hiP) > 300
+        array.shift(hiP)
+        array.shift(hiB)
+if not na(pl)
+    array.push(loP, pl)
+    array.push(loB, bar_index - pivR)
+    if array.size(loP) > 300
+        array.shift(loP)
+        array.shift(loB)
+
+// ── The four lines, read off the pivot record ──
+nH = array.size(hiP)
+nL = array.size(loP)
+float prevHigh = nH > 0 ? array.get(hiP, nH - 1) : na
+int   prevHighBar = nH > 0 ? array.get(hiB, nH - 1) : na
+float prevLow = nL > 0 ? array.get(loP, nL - 1) : na
+int   prevLowBar = nL > 0 ? array.get(loB, nL - 1) : na
+float nextHigh = na
+int   nextHighBar = na
+if nH >= 2 and not na(prevHigh)
+    for i = nH - 2 to 0
+        if array.get(hiP, i) > prevHigh
+            nextHigh := array.get(hiP, i)
+            nextHighBar := array.get(hiB, i)
+            break
+float nextLow = na
+int   nextLowBar = na
+if nL >= 2 and not na(prevLow)
+    for i = nL - 2 to 0
+        if array.get(loP, i) < prevLow
+            nextLow := array.get(loP, i)
+            nextLowBar := array.get(loB, i)
+            break
+mapOn = not na(nextHigh) and not na(prevHigh) and not na(prevLow) and not na(nextLow) and prevHigh > prevLow
+
+// ── Who is in control — plain words, off the last close ──
+string zoneTxt = "NO MAP YET — waiting for four swings"
+color  zoneCol = color.silver
+if mapOn
+    if close >= nextHigh
+        zoneTxt := "BUYERS TOOK THE TOP LINE — price is over all four lines"
+        zoneCol := color.new(#2e7d32, 0)
+    else if close >= prevHigh
+        zoneTxt := "SELLERS IN CONTROL — price is at the top two lines"
+        zoneCol := color.new(#b71c1c, 0)
+    else if close > prevLow
+        zoneTxt := "NO ONE IN CONTROL — price is inside the last swing range"
+        zoneCol := color.new(#FF9800, 0)
+    else if close > nextLow
+        zoneTxt := "BUYERS IN CONTROL — price is at the bottom two lines"
+        zoneCol := color.new(#2e7d32, 0)
+    else
+        zoneTxt := "SELLERS TOOK THE BOTTOM LINE — price is under all four lines"
+        zoneCol := color.new(#b71c1c, 0)
+
+// ── Drawing: four fixed lines + tags, moved as the map moves ──
+var line  lnNH = na
+var line  lnPH = na
+var line  lnPL = na
+var line  lnNL = na
+var label lbNH = na
+var label lbPH = na
+var label lbPL = na
+var label lbNL = na
+cHi  = color.new(#b71c1c, 0)
+cLo  = color.new(#2e7d32, 0)
+if mapOn
+    // Fan the tags right when two lines sit close, so the words never stack.
+    offNH = tagBars
+    offPH = math.abs(prevHigh - nextHigh) <= nextHigh * 0.005 ? offNH + 7 : tagBars
+    offPL = math.abs(prevLow - prevHigh) <= prevHigh * 0.005 ? offPH + 7 : tagBars
+    offNL = math.abs(nextLow - prevLow) <= prevLow * 0.005 ? offPL + 7 : tagBars
+    if na(lnNH)
+        lnNH := line.new(nextHighBar, nextHigh, bar_index + offNH, nextHigh, xloc = xloc.bar_index, color = cHi, width = 1, style = line.style_dashed)
+    else
+        line.set_xy1(lnNH, nextHighBar, nextHigh)
+        line.set_xy2(lnNH, bar_index + offNH, nextHigh)
+    if na(lnPH)
+        lnPH := line.new(prevHighBar, prevHigh, bar_index + offPH, prevHigh, xloc = xloc.bar_index, color = cHi, width = 2)
+    else
+        line.set_xy1(lnPH, prevHighBar, prevHigh)
+        line.set_xy2(lnPH, bar_index + offPH, prevHigh)
+    if na(lnPL)
+        lnPL := line.new(prevLowBar, prevLow, bar_index + offPL, prevLow, xloc = xloc.bar_index, color = cLo, width = 2)
+    else
+        line.set_xy1(lnPL, prevLowBar, prevLow)
+        line.set_xy2(lnPL, bar_index + offPL, prevLow)
+    if na(lnNL)
+        lnNL := line.new(nextLowBar, nextLow, bar_index + offNL, nextLow, xloc = xloc.bar_index, color = cLo, width = 1, style = line.style_dashed)
+    else
+        line.set_xy1(lnNL, nextLowBar, nextLow)
+        line.set_xy2(lnNL, bar_index + offNL, nextLow)
+    if na(lbNH)
+        lbNH := label.new(bar_index + offNH, nextHigh, "NEXT HIGH " + str.tostring(nextHigh, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 25), textcolor = color.white, size = size.small, yloc = yloc.price)
+    else
+        label.set_xy(lbNH, bar_index + offNH, nextHigh)
+        label.set_text(lbNH, "NEXT HIGH " + str.tostring(nextHigh, format.mintick))
+    if na(lbPH)
+        lbPH := label.new(bar_index + offPH, prevHigh, "PREV HIGH " + str.tostring(prevHigh, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 10), textcolor = color.white, size = size.small, yloc = yloc.price)
+    else
+        label.set_xy(lbPH, bar_index + offPH, prevHigh)
+        label.set_text(lbPH, "PREV HIGH " + str.tostring(prevHigh, format.mintick))
+    if na(lbPL)
+        lbPL := label.new(bar_index + offPL, prevLow, "PREV LOW " + str.tostring(prevLow, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cLo, 10), textcolor = color.white, size = size.small, yloc = yloc.price)
+    else
+        label.set_xy(lbPL, bar_index + offPL, prevLow)
+        label.set_text(lbPL, "PREV LOW " + str.tostring(prevLow, format.mintick))
+    if na(lbNL)
+        lbNL := label.new(bar_index + offNL, nextLow, "NEXT LOW " + str.tostring(nextLow, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cLo, 25), textcolor = color.white, size = size.small, yloc = yloc.price)
+    else
+        label.set_xy(lbNL, bar_index + offNL, nextLow)
+        label.set_text(lbNL, "NEXT LOW " + str.tostring(nextLow, format.mintick))
+
+// ── HUD: the verdict and nothing else ──
+var table hud = showHud ? table.new(position.top_right, 2, 2, bgcolor = color.new(#0d1318, 5), frame_color = color.new(color.gray, 60), frame_width = 1, border_color = color.new(color.gray, 85), border_width = 1) : na
+if showHud and barstate.islast
+    table.cell(hud, 0, 0, "Control", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(hud, 1, 0, zoneTxt, text_color = zoneCol, text_size = size.small, text_halign = text.align_right)
+    table.cell(hud, 0, 1, "Map", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    mapTxt = mapOn ? "Next high " + str.tostring(nextHigh, format.mintick) + " · Prev high " + str.tostring(prevHigh, format.mintick) + " · Prev low " + str.tostring(prevLow, format.mintick) + " · Next low " + str.tostring(nextLow, format.mintick) : "Not enough swings yet"
+    table.cell(hud, 1, 1, mapTxt, text_color = color.white, text_size = size.small, text_halign = text.align_right)
