@@ -1,4 +1,16 @@
 //@version=6
+// 4h-candle-close v2026.12.04.13 — LINES TERMINATE AT THEIR TAGS + ROLE
+//   LABELS (Victor's word on v.12: "the lines runs too extended. lets
+//   terminate it", pointing at the day-signals proximity script as the good
+//   example). Each level line now ENDS at its own tag, a few bars right of
+//   the last bar (new "Tag column" input, default 8 — the example's
+//   labelX); the tag sits at the line's end, text flowing right. Tags whose
+//   levels sit within 0.5% of each other fan further right in 4-bar steps
+//   so they never stack (the example's f_xoff pattern). Tags also name the
+//   level's ROLE, read off the live close: PRE-H RESISTANCE when price is
+//   below the level, PRE-L SUPPORT when price is above it — refreshed every
+//   bar, so a tag flips its word the bar price crosses the line. Nothing
+//   else changed: same levels, same signals, same HUD.
 // 4h-candle-close v2026.12.04.12 — LINES EXTEND RIGHT, TAGS OFF THE PRICE
 //   (Victor's ask, from his COHR chart: the pre / prior tags sat ON the
 //   candles at the right edge). Every level line now runs extBars bars PAST
@@ -148,9 +160,9 @@
 //     • Session = "Chart session" → it follows whatever session the chart is on
 //       (RTH gives 4H bars anchored to the regular-session open instead).
 //   The version is in the indicator title: if the legend doesn't read
-//   v2026.12.04.12, the chart is running an older copy.
+//   v2026.12.04.13, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-candle-close · v2026.12.04.12", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-candle-close · v2026.12.04.13", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 sessMode = input.string("24h (UTC)", "4H grid", options = ["24h (UTC)", "Chart session"], tooltip = "24h (UTC): the 4H candle is anchored to 00:00 UTC (closes at 04:00/08:00/12:00/16:00/20:00/24:00 UTC), regardless of the chart's session — matches the server-side 4H Telegram ping. Chart session: follow the chart's own session (RTH gives regular-session 4H bars).")
 alertsOn = input.bool(true,  "Fire an alert() on each 4H close", tooltip = "ON = emit one alert() the moment a 4H candle closes. Bind ONE alert on this indicator with 'Any alert() call' and point its webhook / notification wherever you want the ping.")
@@ -182,7 +194,9 @@ priorLabel = input.bool(true, "Label the prior lines", group = gP, tooltip = "Sh
 stylePrior = input.string("dotted", "Prior style / width", options = ["solid", "dashed", "dotted"], inline = "prior2", group = gP)
 widthPrior = input.int(1, "", minval = 1, maxval = 10, inline = "prior2", group = gP)
 lvlLblSize = input.string("Tiny", "Level tag size", options = ["Tiny", "Small", "Normal"], group = gP, tooltip = "Size of the level price tags (pre H / pre L / pre C, prior pre H / L, RTH open).")
-extBars = input.int(10, "Extend lines right (bars) — tags sit out there", minval = 0, group = gP, tooltip = "How far past the last bar the level lines run; each tag sits 2 bars beyond its line's end, out in the empty right margin instead of on the candles. 0 = tags back on the last bar (the old look).")
+tagX = input.int(8, "Tag column — bars right of the last bar (each line ends at its tag)", minval = 2, maxval = 40, group = gP, tooltip = "Every level line TERMINATES at its tag, this many bars right of the last bar — the day-signals proximity script's model. Raise it if the tags crowd the candles; the lines end at the tags either way.")
+lblGap = input.float(0.5, "Fan tags apart when levels are within ± % of each other", minval = 0.05, maxval = 5, step = 0.05, group = gP) / 100.0
+fanStep = input.int(4, "  Fan step (bars per collision)", minval = 1, maxval = 40, group = gP, tooltip = "When two levels sit within the fan % of each other, the second tag (and its line end) moves this many bars further right, so close tags never stack on top of each other.")
 preLabel     = input.bool(true, "Label them", group = gP)
 c_preHi  = input.color(#EF5350, "High", inline = "pre", group = gP)
 c_preLo  = input.color(#26A69A, "Low",  inline = "pre", group = gP)
@@ -221,6 +235,21 @@ bool closed4h = not na(t4open) and ta.change(t4open) != 0
 // is na outside the window, so the first in-session bar is the RTH open.
 f_lstyle(string s) => s == "dashed" ? line.style_dashed : s == "dotted" ? line.style_dotted : line.style_solid
 f_lblsize(string s) => s == "Small" ? size.small : s == "Normal" ? size.normal : size.tiny
+// Role tags (v.13): a level over price is RESISTANCE, under price is SUPPORT —
+// read off the live close and refreshed every bar in the tag block below.
+f_role(float lvl) => close < lvl ? "RESISTANCE" : "SUPPORT"
+f_lvlTag(string nm, float lvl) => nm + " " + f_role(lvl) + " " + str.tostring(lvl, format.mintick)
+// Tag fan (v.13, the day-signals f_xoff pattern): count tags already placed
+// within lblGap of this level; each collision pushes this tag (and its line
+// end) fanStep bars further right, so close levels never stack their tags.
+f_tagx(float lvl, float[] tagged) =>
+    _cnt = 0
+    if array.size(tagged) > 0
+        for _k = 0 to array.size(tagged) - 1
+            if math.abs(array.get(tagged, _k) - lvl) / lvl <= lblGap
+                _cnt := _cnt + 1
+    array.push(tagged, lvl)
+    tagX + math.min(_cnt, 6) * fanStep
 // EXTENDED-session ticker (v.8): the level data always comes from the 24h feed,
 // whatever session the CHART is set to — the mirror of the session.regular
 // ticker used for the RTH open below.
@@ -290,8 +319,8 @@ if showPre and newPre and not na(h4p) and not na(l4p)
         priorHiLn := line.new(bar_index - 1, priorHiY, bar_index, priorHiY, xloc = xloc.bar_index, extend = extend.left, color = color.new(c_preHi, 30), width = widthPrior, style = f_lstyle(stylePrior))
         priorLoLn := line.new(bar_index - 1, priorLoY, bar_index, priorLoY, xloc = xloc.bar_index, extend = extend.left, color = color.new(c_preLo, 30), width = widthPrior, style = f_lstyle(stylePrior))
         if priorLabel
-            priorHiLb := label.new(bar_index, priorHiY, "prior pre H " + str.tostring(priorHiY, format.mintick), xloc = xloc.bar_index, style = label.style_label_right, color = color.new(c_preHi, 45), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
-            priorLoLb := label.new(bar_index, priorLoY, "prior pre L " + str.tostring(priorLoY, format.mintick), xloc = xloc.bar_index, style = label.style_label_right, color = color.new(c_preLo, 45), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
+            priorHiLb := label.new(bar_index, priorHiY, f_lvlTag("PRIOR PRE-H", priorHiY), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(c_preHi, 45), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
+            priorLoLb := label.new(bar_index, priorLoY, f_lvlTag("PRIOR PRE-L", priorLoY), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(c_preLo, 45), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
     line.delete(preHiLn)
     line.delete(preLoLn)
     line.delete(preClLn)
@@ -306,32 +335,50 @@ if showPre and newPre and not na(h4p) and not na(l4p)
     if showPreClose and not na(c4p)
         preClLn := line.new(bar_index - 1, c4p, bar_index, c4p, xloc = xloc.bar_index, extend = extend.left, color = c_preCl, width = widthPre, style = f_lstyle(stylePre))
     if preLabel
-        preHiLb := label.new(bar_index, h4p, "pre H " + str.tostring(h4p, format.mintick), xloc = xloc.bar_index, style = label.style_label_right, color = color.new(c_preHi, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
-        preLoLb := label.new(bar_index, l4p, "pre L " + str.tostring(l4p, format.mintick), xloc = xloc.bar_index, style = label.style_label_right, color = color.new(c_preLo, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
+        preHiLb := label.new(bar_index, h4p, f_lvlTag("PRE-H", h4p), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(c_preHi, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
+        preLoLb := label.new(bar_index, l4p, f_lvlTag("PRE-L", l4p), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(c_preLo, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
         if showPreClose and not na(c4p)
-            preClLb := label.new(bar_index, c4p, "pre C " + str.tostring(c4p, format.mintick), xloc = xloc.bar_index, style = label.style_label_right, color = color.new(c_preCl, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
-// grow each line PAST the current bar (extBars into the future) and pin its
-// tag 2 bars beyond the line end — out in the right margin, off the price
+            preClLb := label.new(bar_index, c4p, f_lvlTag("PRE-C", c4p), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(c_preCl, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
+// TERMINATE each line at its own tag (v.13): every line's right end sits at
+// its tag's x — tagX bars past the last bar, fanned further right when
+// levels sit close together — and the tag is pinned to that same point, so
+// no line runs past its label and no label floats off its line.
+float[] taggedY = array.new_float()
+int xoHi  = na
+int xoCl  = na
+int xoLo  = na
+int xoPHi = na
+int xoPLo = na
+if not na(preHiLn) or not na(preHiLb)
+    xoHi := f_tagx(preHiY, taggedY)
+if not na(preClLn) or not na(preClLb)
+    xoCl := f_tagx(preClY, taggedY)
+if not na(preLoLn) or not na(preLoLb)
+    xoLo := f_tagx(preLoY, taggedY)
+if not na(priorHiLn) or not na(priorHiLb)
+    xoPHi := f_tagx(priorHiY, taggedY)
+if not na(priorLoLn) or not na(priorLoLb)
+    xoPLo := f_tagx(priorLoY, taggedY)
 if not na(preHiLn)
-    line.set_x2(preHiLn, bar_index + extBars)
+    line.set_x2(preHiLn, bar_index + xoHi)
 if not na(preLoLn)
-    line.set_x2(preLoLn, bar_index + extBars)
+    line.set_x2(preLoLn, bar_index + xoLo)
 if not na(preClLn)
-    line.set_x2(preClLn, bar_index + extBars)
+    line.set_x2(preClLn, bar_index + xoCl)
 if not na(preHiLb)
-    label.set_xy(preHiLb, bar_index + extBars + 2, preHiY)
+    label.set_xy(preHiLb, bar_index + xoHi, preHiY)
 if not na(preLoLb)
-    label.set_xy(preLoLb, bar_index + extBars + 2, preLoY)
+    label.set_xy(preLoLb, bar_index + xoLo, preLoY)
 if not na(preClLb)
-    label.set_xy(preClLb, bar_index + extBars + 2, preClY)
+    label.set_xy(preClLb, bar_index + xoCl, preClY)
 if not na(priorHiLn)
-    line.set_x2(priorHiLn, bar_index + extBars)
+    line.set_x2(priorHiLn, bar_index + xoPHi)
 if not na(priorLoLn)
-    line.set_x2(priorLoLn, bar_index + extBars)
+    line.set_x2(priorLoLn, bar_index + xoPLo)
 if not na(priorHiLb)
-    label.set_xy(priorHiLb, bar_index + extBars + 2, priorHiY)
+    label.set_xy(priorHiLb, bar_index + xoPHi, priorHiY)
 if not na(priorLoLb)
-    label.set_xy(priorLoLb, bar_index + extBars + 2, priorLoY)
+    label.set_xy(priorLoLb, bar_index + xoPLo, priorLoY)
 
 // ── Confluence — a current level matching the prior candle's same-side level ──
 // Two ranges sharing an edge = a strong level. Flag it three ways: the current
@@ -342,10 +389,19 @@ if not na(preHiLn)
     line.set_width(preHiLn, confHi ? widthPre + 1 : widthPre)
 if not na(preLoLn)
     line.set_width(preLoLn, confLo ? widthPre + 1 : widthPre)
+// Tag text, refreshed every bar: name + ROLE (vs the live close) + price,
+// with the confluence star on the current set. One place writes the text so
+// the role word can never go stale as price crosses a line.
 if not na(preHiLb)
-    label.set_text(preHiLb, "pre H " + str.tostring(preHiY, format.mintick) + (confHi ? " ★ STRONG" : ""))
+    label.set_text(preHiLb, f_lvlTag("PRE-H", preHiY) + (confHi ? " ★ STRONG" : ""))
 if not na(preLoLb)
-    label.set_text(preLoLb, "pre L " + str.tostring(preLoY, format.mintick) + (confLo ? " ★ STRONG" : ""))
+    label.set_text(preLoLb, f_lvlTag("PRE-L", preLoY) + (confLo ? " ★ STRONG" : ""))
+if not na(preClLb)
+    label.set_text(preClLb, f_lvlTag("PRE-C", preClY))
+if not na(priorHiLb)
+    label.set_text(priorHiLb, f_lvlTag("PRIOR PRE-H", priorHiY))
+if not na(priorLoLb)
+    label.set_text(priorLoLb, f_lvlTag("PRIOR PRE-L", priorLoY))
 string confTxt = confHi and confLo ? "★ STRONG — pre H & pre L match prior" : confHi ? "★ STRONG — pre H matches prior pre H" : confLo ? "★ STRONG — pre L matches prior pre L" : ""
 
 // ── Level signals — break / reclaim / reject on 10-minute closes ────
