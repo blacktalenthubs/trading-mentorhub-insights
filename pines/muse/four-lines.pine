@@ -1,5 +1,5 @@
 //@version=5
-// four-lines v2026.12.05.3 — version is in the indicator title too: if the chart legend
+// four-lines v2026.12.05.4 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
 // THE FOUR LINES — who is in control (Victor, 2026-12-05, his words):
@@ -15,26 +15,38 @@
 // chart's day) the map locks from the swings known at the prior day's end,
 // draws across the new day only, and trades all day. No intraday updates.
 //
-// v.3 FIX (Victor's live check, 2026-12-05: "the thursday lines for some is
-// good for some is a miss"): SPY's map was exact, but PANW still showed
-// WEDNESDAY's lines on Friday — v.2 froze all-or-nothing, so when one line
-// of the four could not be found at the roll (a name running to fresh highs
-// has no "next high above"), the old map silently stayed. v.3 freezes
-// whatever exists at every roll: the prev high / prev low pair always
-// updates, and each outer line is drawn only when it exists. When there is
-// no swing high above the prev high, the HUD says so — open sky, no line.
+// v.4 FIXES (Victor's live check, 2026-12-05: "the high for bullish ones are
+// not getting picked — ANT we got it — MSFT seems to get it wrong too saying
+// buyer in control"):
+//   1. THE MAP IS NOW THE LAST COMPLETED SWING LEG. v.2/.3 took the newest
+//      pivot high and the newest pivot low independently; in a strong run
+//      the newest dip low sits ABOVE the newest confirmed high, the pair
+//      "crossed", and the freeze silently skipped — so BUG and PANW kept
+//      stale lines while they ran. v.4 keeps ONE alternating pivot record
+//      (same-type pivots merge to the more extreme print, the fib script's
+//      machine): the prev high / prev low are the two ends of the last leg,
+//      which always form a clean pair, in a run most of all.
+//   2. THE CONTROL READ AT THE BOTTOM WAS WRONG. The v.2/.3 mirror — "at
+//      the bottom two lines = buyers in control" — was Rumi's invention,
+//      and MSFT killed it: a name that closes through its prev low and sits
+//      in the bottom band has NOT been defended by anybody. Control now
+//      changes hands only on a close through a line, Victor's doctrine
+//      everywhere else: buyers get the bottom only by taking the prev low
+//      BACK (a close over it after being under it). A name sitting under a
+//      lost prev low reads SELLERS IN CONTROL until it does.
 //
 //   • Built for the 1H chart on 24h data. Swings are confirmed pivots only —
 //     a pivot is used after its right-side bars print, so nothing repaints.
-//     A swing in the last few hours of a day confirms after the roll and
-//     lands in the NEXT day's map, not the one being drawn.
-//   • Control, in plain words, judged off the last close vs the frozen map:
-//       price up between the two top lines   → SELLERS IN CONTROL (his rule)
-//       price down between the two low lines → BUYERS IN CONTROL (the mirror)
-//       price between prev low and prev high → INSIDE THE LAST RANGE
-//       price over the top / under the bottom → the map broke.
+//   • Control, judged off closes against the frozen map:
+//       over the next high            → BUYERS TOOK THE TOP LINE
+//       at the top two lines          → SELLERS IN CONTROL (his rule)
+//       back inside after a rejection → SELLERS IN CONTROL (prev high held)
+//       inside the last swing range   → NO ONE IN CONTROL
+//       back inside on a reclaim      → BUYERS IN CONTROL (prev low retaken)
+//       in the bottom band, low lost  → SELLERS IN CONTROL
+//       under the next low            → SELLERS TOOK THE BOTTOM LINE
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("Four Lines — who is in control v2026.12.05.3", shorttitle = "Four Lines v2026.12.05.3", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
+indicator("Four Lines — who is in control v2026.12.05.4", shorttitle = "Four Lines v2026.12.05.4", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
 
 // ── Inputs ──
 grpS = "Swings"
@@ -44,47 +56,66 @@ grpD = "Display"
 tagBars = input.int(8, "Tag distance (bars)", minval = 2, group = grpD)
 showHud = input.bool(true, "Show HUD", group = grpD)
 
-// ── Confirmed pivots, kept in the order they printed ──
-var float[] hiP = array.new_float()
-var int[]   hiB = array.new_int()
-var float[] loP = array.new_float()
-var int[]   loB = array.new_int()
+// ── One alternating pivot record (type +1 high / -1 low, price, bar) ──
+var int[]   aT = array.new_int()
+var float[] aP = array.new_float()
+var int[]   aB = array.new_int()
+
+f_pushAlt(tp, pr, br) =>
+    n = array.size(aT)
+    mode = n == 0 ? 0 : array.get(aT, n - 1) == tp ? 1 : 2
+    if mode == 0
+        array.push(aT, tp)
+        array.push(aP, pr)
+        array.push(aB, br)
+    if mode == 1
+        lastP = array.get(aP, n - 1)
+        ext = (tp == 1 and pr > lastP) or (tp == -1 and pr < lastP)
+        if ext
+            array.set(aP, n - 1, pr)
+            array.set(aB, n - 1, br)
+    if mode == 2
+        array.push(aT, tp)
+        array.push(aP, pr)
+        array.push(aB, br)
+    if array.size(aT) > 300
+        array.shift(aT)
+        array.shift(aP)
+        array.shift(aB)
 
 ph = ta.pivothigh(high, pivL, pivR)
 pl = ta.pivotlow(low, pivL, pivR)
 if not na(ph)
-    array.push(hiP, ph)
-    array.push(hiB, bar_index - pivR)
-    if array.size(hiP) > 300
-        array.shift(hiP)
-        array.shift(hiB)
+    f_pushAlt(1, ph, bar_index - pivR)
 if not na(pl)
-    array.push(loP, pl)
-    array.push(loB, bar_index - pivR)
-    if array.size(loP) > 300
-        array.shift(loP)
-        array.shift(loB)
+    f_pushAlt(-1, pl, bar_index - pivR)
 
-// ── The live map: prev pair always; each outer line only when it exists ──
-nH = array.size(hiP)
-nL = array.size(loP)
-float livePH = nH > 0 ? array.get(hiP, nH - 1) : na
-float livePL = nL > 0 ? array.get(loP, nL - 1) : na
+// ── The live map: the last leg's two ends + the next swing beyond each ──
+nA = array.size(aT)
+float livePH = na
+float livePL = na
 float liveNH = na
-if nH >= 2 and not na(livePH)
-    for i = nH - 2 to 0
-        if array.get(hiP, i) > livePH
-            liveNH := array.get(hiP, i)
-            break
 float liveNL = na
-if nL >= 2 and not na(livePL)
-    for i = nL - 2 to 0
-        if array.get(loP, i) < livePL
-            liveNL := array.get(loP, i)
-            break
+if nA >= 2
+    pA = array.get(aP, nA - 2)
+    pB = array.get(aP, nA - 1)
+    hiIdx = pA > pB ? nA - 2 : nA - 1
+    loIdx = pA > pB ? nA - 1 : nA - 2
+    livePH := math.max(pA, pB)
+    livePL := math.min(pA, pB)
+    if hiIdx >= 1
+        for i = hiIdx - 1 to 0
+            if array.get(aT, i) == 1 and array.get(aP, i) > livePH
+                liveNH := array.get(aP, i)
+                break
+    if loIdx >= 1
+        for i = loIdx - 1 to 0
+            if array.get(aT, i) == -1 and array.get(aP, i) < livePL
+                liveNL := array.get(aP, i)
+                break
 livePair = not na(livePH) and not na(livePL) and livePH > livePL
 
-// ── The daily freeze: at the ET day roll, lock what exists for the new day ──
+// ── The daily freeze: at the ET day roll, lock the map for the new day ──
 f_dowName(d) =>
     d == 1 ? "Sunday" : d == 2 ? "Monday" : d == 3 ? "Tuesday" : d == 4 ? "Wednesday" : d == 5 ? "Thursday" : d == 6 ? "Friday" : "Saturday"
 
@@ -94,6 +125,9 @@ var float  fPL = na
 var float  fNL = na
 var int    fStartBar = na
 var string fFrom = ""
+var bool   wasBelowPL = false
+var bool   wasAbovePH = false
+var int    lastEv = 0
 newDay = bar_index > 0 and dayofmonth(time, "America/New_York") != dayofmonth(time[1], "America/New_York")
 if newDay and livePair
     fNH := liveNH
@@ -102,9 +136,21 @@ if newDay and livePair
     fNL := liveNL
     fStartBar := bar_index
     fFrom := f_dowName(dayofweek(time[1], "America/New_York"))
+    wasBelowPL := false
+    wasAbovePH := false
+    lastEv := 0
 frozenOn = not na(fPH) and not na(fPL)
 hasNH = frozenOn and not na(fNH)
 hasNL = frozenOn and not na(fNL)
+
+// ── Today's line events on closes: a reclaim and a rejection flip control ──
+if frozenOn
+    if wasBelowPL and close > fPL
+        lastEv := 1
+    if wasAbovePH and close < fPH
+        lastEv := -1
+    wasBelowPL := close < fPL
+    wasAbovePH := close > fPH
 
 // ── Who is in control — plain words, off the last close vs the frozen map ──
 string zoneTxt = "NO MAP YET — the first full day on the chart sets it"
@@ -121,11 +167,18 @@ if frozenOn
             zoneTxt := "BUYERS BROKE THE PREV HIGH — no higher line to the left"
             zoneCol := color.new(#2e7d32, 0)
     else if close > fPL
-        zoneTxt := "NO ONE IN CONTROL — price is inside the last swing range"
-        zoneCol := color.new(#FF9800, 0)
+        if lastEv == 1
+            zoneTxt := "BUYERS IN CONTROL — price took the prev low back"
+            zoneCol := color.new(#2e7d32, 0)
+        else if lastEv == -1
+            zoneTxt := "SELLERS IN CONTROL — the prev high rejected price"
+            zoneCol := color.new(#b71c1c, 0)
+        else
+            zoneTxt := "NO ONE IN CONTROL — price is inside the last swing range"
+            zoneCol := color.new(#FF9800, 0)
     else if hasNL and close > fNL
-        zoneTxt := "BUYERS IN CONTROL — price is at the bottom two lines"
-        zoneCol := color.new(#2e7d32, 0)
+        zoneTxt := "SELLERS IN CONTROL — the prev low is lost, price is pressing the next low"
+        zoneCol := color.new(#b71c1c, 0)
     else if hasNL
         zoneTxt := "SELLERS TOOK THE BOTTOM LINE — price is under all four lines"
         zoneCol := color.new(#b71c1c, 0)
