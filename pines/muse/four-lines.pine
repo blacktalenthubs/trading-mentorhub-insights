@@ -1,5 +1,5 @@
 //@version=5
-// four-lines v2026.12.05.6 — version is in the indicator title too: if the chart legend
+// four-lines v2026.12.06.1 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
 // THE FOUR LINES — who is in control (Victor, 2026-12-05, his words):
@@ -14,6 +14,14 @@
 // The four lines are FROZEN per day: at the day roll (midnight ET, the 24h
 // chart's day) the map locks from the swings known at the prior day's end,
 // draws across the new day only, and trades all day. No intraday updates.
+//
+// v2026.12.06.1 (Victor, 2026-12-06 04:15 CT, on his ETH phone chart:
+// "make that line pass through the price a bit more — extend the lines a
+// bit into price levels"): the lines used to END at their tags, a few bars
+// past the last candle, so on his screen they stopped short of the live
+// price. Each line now runs on past its tag by the "Line extension" input
+// (default 40 bars); the tags stay where they were, the line passes
+// through them and through the price area to the right.
 //
 // v.6 FIX (Victor, 2026-12-05 22:07 CT: "why does the line change when i
 // go to 15mins — those hourly swings should stay lock to hourly so even
@@ -68,7 +76,7 @@
 //       in the bottom band, low lost  → SELLERS IN CONTROL
 //       under the next low            → SELLERS TOOK THE BOTTOM LINE
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("Four Lines — who is in control v2026.12.05.6", shorttitle = "Four Lines v2026.12.05.6", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
+indicator("Four Lines — who is in control v2026.12.06.1", shorttitle = "Four Lines v2026.12.06.1", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
 
 // ── Inputs ──
 grpS = "Swings"
@@ -76,6 +84,7 @@ pivL = input.int(5, "Swing pivot bars left",  minval = 2, group = grpS, tooltip 
 pivR = input.int(5, "Swing pivot bars right", minval = 2, group = grpS)
 grpD = "Display"
 tagBars = input.int(8, "Tag distance (bars)", minval = 2, group = grpD)
+extendBars = input.int(40, "Line extension past the tags (bars)", minval = 0, group = grpD)
 showHud = input.bool(true, "Show HUD", group = grpD)
 
 // ── One alternating pivot record (type +1 high / -1 low, price, bar) ──
@@ -251,10 +260,10 @@ if frozenOn
     offNL = hasNL ? (math.abs(fNL - fPL) <= fPL * 0.005 ? offPL + 7 : tagBars) : tagBars
     if hasNH
         if na(lnNH)
-            lnNH := line.new(fStartBar, fNH, bar_index + offNH, fNH, xloc = xloc.bar_index, color = cHi, width = 1, style = line.style_dashed)
+            lnNH := line.new(fStartBar, fNH, bar_index + offNH + extendBars, fNH, xloc = xloc.bar_index, color = cHi, width = 1, style = line.style_dashed)
         else
             line.set_xy1(lnNH, fStartBar, fNH)
-            line.set_xy2(lnNH, bar_index + offNH, fNH)
+            line.set_xy2(lnNH, bar_index + offNH + extendBars, fNH)
         if na(lbNH)
             lbNH := label.new(bar_index + offNH, fNH, "NEXT HIGH " + str.tostring(fNH, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 25), textcolor = color.white, size = size.small, yloc = yloc.price)
         else
@@ -266,15 +275,15 @@ if frozenOn
         label.delete(lbNH)
         lbNH := na
     if na(lnPH)
-        lnPH := line.new(fStartBar, fPH, bar_index + offPH, fPH, xloc = xloc.bar_index, color = cHi, width = 2)
+        lnPH := line.new(fStartBar, fPH, bar_index + offPH + extendBars, fPH, xloc = xloc.bar_index, color = cHi, width = 2)
     else
         line.set_xy1(lnPH, fStartBar, fPH)
-        line.set_xy2(lnPH, bar_index + offPH, fPH)
+        line.set_xy2(lnPH, bar_index + offPH + extendBars, fPH)
     if na(lnPL)
-        lnPL := line.new(fStartBar, fPL, bar_index + offPL, fPL, xloc = xloc.bar_index, color = cLo, width = 2)
+        lnPL := line.new(fStartBar, fPL, bar_index + offPL + extendBars, fPL, xloc = xloc.bar_index, color = cLo, width = 2)
     else
         line.set_xy1(lnPL, fStartBar, fPL)
-        line.set_xy2(lnPL, bar_index + offPL, fPL)
+        line.set_xy2(lnPL, bar_index + offPL + extendBars, fPL)
     if na(lbPH)
         lbPH := label.new(bar_index + offPH, fPH, "PREV HIGH " + str.tostring(fPH, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 10), textcolor = color.white, size = size.small, yloc = yloc.price)
     else
@@ -287,10 +296,10 @@ if frozenOn
         label.set_text(lbPL, "PREV LOW " + str.tostring(fPL, format.mintick))
     if hasNL
         if na(lnNL)
-            lnNL := line.new(fStartBar, fNL, bar_index + offNL, fNL, xloc = xloc.bar_index, color = cLo, width = 1, style = line.style_dashed)
+            lnNL := line.new(fStartBar, fNL, bar_index + offNL + extendBars, fNL, xloc = xloc.bar_index, color = cLo, width = 1, style = line.style_dashed)
         else
             line.set_xy1(lnNL, fStartBar, fNL)
-            line.set_xy2(lnNL, bar_index + offNL, fNL)
+            line.set_xy2(lnNL, bar_index + offNL + extendBars, fNL)
         if na(lbNL)
             lbNL := label.new(bar_index + offNL, fNL, "NEXT LOW " + str.tostring(fNL, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cLo, 25), textcolor = color.white, size = size.small, yloc = yloc.price)
         else
