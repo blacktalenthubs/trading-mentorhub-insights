@@ -282,9 +282,9 @@ if frozenOn
             line.set_xy1(lnNH, fStartBar, fNH)
             line.set_xy2(lnNH, bar_index, fNH)
         if na(lbNH)
-            lbNH := label.new(bar_index, fNH, "NEXT HIGH " + str.tostring(fNH, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 25), textcolor = color.white, size = size.small, yloc = yloc.price)
+            lbNH := label.new(bar_index + offNH, fNH, "NEXT HIGH " + str.tostring(fNH, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 25), textcolor = color.white, size = size.small, yloc = yloc.price)
         else
-            label.set_xy(lbNH, bar_index, fNH)
+            label.set_xy(lbNH, bar_index + offNH, fNH)
             label.set_text(lbNH, "NEXT HIGH " + str.tostring(fNH, format.mintick))
     if not hasNH and not na(lnNH)
         line.delete(lnNH)
@@ -302,14 +302,14 @@ if frozenOn
         line.set_xy1(lnPL, fStartBar, fPL)
         line.set_xy2(lnPL, bar_index, fPL)
     if na(lbPH)
-        lbPH := label.new(bar_index, fPH, "PREV HIGH " + str.tostring(fPH, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 10), textcolor = color.white, size = size.small, yloc = yloc.price)
+        lbPH := label.new(bar_index + offPH, fPH, "PREV HIGH " + str.tostring(fPH, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 10), textcolor = color.white, size = size.small, yloc = yloc.price)
     else
-        label.set_xy(lbPH, bar_index, fPH)
+        label.set_xy(lbPH, bar_index + offPH, fPH)
         label.set_text(lbPH, "PREV HIGH " + str.tostring(fPH, format.mintick))
     if na(lbPL)
-        lbPL := label.new(bar_index, fPL, "PREV LOW " + str.tostring(fPL, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cLo, 10), textcolor = color.white, size = size.small, yloc = yloc.price)
+        lbPL := label.new(bar_index + offPL, fPL, "PREV LOW " + str.tostring(fPL, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cLo, 10), textcolor = color.white, size = size.small, yloc = yloc.price)
     else
-        label.set_xy(lbPL, bar_index, fPL)
+        label.set_xy(lbPL, bar_index + offPL, fPL)
         label.set_text(lbPL, "PREV LOW " + str.tostring(fPL, format.mintick))
     if hasNL
         if na(lnNL)
@@ -318,9 +318,9 @@ if frozenOn
             line.set_xy1(lnNL, fStartBar, fNL)
             line.set_xy2(lnNL, bar_index, fNL)
         if na(lbNL)
-            lbNL := label.new(bar_index, fNL, "NEXT LOW " + str.tostring(fNL, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cLo, 25), textcolor = color.white, size = size.small, yloc = yloc.price)
+            lbNL := label.new(bar_index + offNL, fNL, "NEXT LOW " + str.tostring(fNL, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cLo, 25), textcolor = color.white, size = size.small, yloc = yloc.price)
         else
-            label.set_xy(lbNL, bar_index, fNL)
+            label.set_xy(lbNL, bar_index + offNL, fNL)
             label.set_text(lbNL, "NEXT LOW " + str.tostring(fNL, format.mintick))
     if not hasNL and not na(lnNL)
         line.delete(lnNL)
