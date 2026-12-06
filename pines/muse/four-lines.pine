@@ -1,5 +1,5 @@
 //@version=5
-// four-lines v2026.12.06.3 — version is in the indicator title too: if the chart legend
+// four-lines v2026.12.06.4 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
 // THE FOUR LINES — who is in control (Victor, 2026-12-05, his words):
@@ -15,7 +15,29 @@
 // chart's day) the map locks from the swings known at the prior day's end,
 // draws across the new day only, and trades all day. No intraday updates.
 //
-// v2026.12.06.3: the .2 rays still stopped at their tags in the live
+// v2026.12.06.4 — THE FREEZE COMPLETES THE FORMING LEG (Victor,
+// 2026-12-06, on SNDK: "your previous fix isn't still picking the
+// Thursday hourly swing high correctly... weird we pick the hourly
+// swing low correctly"). Root cause, proven on the record: a pivot
+// needs 5 hourly bars after it to confirm, so an extreme printed
+// late in the source day — SNDK's Thursday peak in the 18:00 ET bar,
+// BUG's Thursday run on his feed — is still "forming" when the map
+// freezes, and the frozen map kept the pre-run leg. Friday's crash
+// low printed early in its day, confirmed the same day, and was
+// picked fine: the miss is about WHEN in the day the extreme
+// prints, not high vs low. The freeze now completes the leg: if
+// the record's last pivot is a low and price has since printed a
+// higher high than the leg's high end, that extreme becomes the
+// frozen prev high (next high re-searched above it); mirror for a
+// forming low. The record itself is never rewritten — Monday's
+// map still matures from the confirmed pivots. The alert lane's
+// port (four_lines_watch.py) carries the identical rule and was
+// verified first: SNDK's Friday map now reads prev high 107.37
+// (Yahoo bars; 107.59 on Victor's feed), BUG's 57.60, SPY's map
+// unchanged, and every changed map moved only outward at a
+// day-end tail.
+//
+// // v2026.12.06.4: the .2 rays still stopped at their tags in the live
 // check. A three-line mechanism test on Victor's own chart (RAY TEST,
 // 2026-12-06) isolated why: a ray whose second point sits IN THE
 // FUTURE (bar_index + tag offset, as .1/.2 drew) renders only up to
@@ -25,7 +47,7 @@
 // last bar and ray from there; the tags keep their fan offsets, so
 // each tag sits ON its line's ray, past the last candle.
 //
-// // v2026.12.06.3 rays: the first .1 build's finite +40-bar extension
+// // v2026.12.06.4 rays: the first .1 build's finite +40-bar extension
 // did NOT show in TradingView — verified live 2026-12-06: it compiled
 // clean and the legend showed the 40 input, but the lines still
 // stopped at their tags, clipped at the chart's right margin. The
@@ -94,7 +116,7 @@
 //       in the bottom band, low lost  → SELLERS IN CONTROL
 //       under the next low            → SELLERS TOOK THE BOTTOM LINE
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("Four Lines — who is in control v2026.12.06.3", shorttitle = "Four Lines v2026.12.06.3", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
+indicator("Four Lines — who is in control v2026.12.06.4", shorttitle = "Four Lines v2026.12.06.4", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
 
 // ── Inputs ──
 grpS = "Swings"
@@ -139,6 +161,10 @@ f_pushAlt(tp, pr, br) =>
 [sH, sL, sC] = request.security(syminfo.tickerid, "60", [high[1], low[1], close[1]], lookahead = barmerge.lookahead_on)
 var float[] bH = array.new_float()
 var float[] bL = array.new_float()
+// The forming leg's extremes since the last confirmed pivot's centre —
+// what the freeze completes the leg with (v2026.12.06.4, see the header).
+var float tailHi = na
+var float tailLo = na
 newH1 = not na(sH) and (na(sH[1]) or sH != sH[1] or sL != sL[1] or sC != sC[1])
 if newH1
     array.push(bH, sH)
@@ -161,6 +187,19 @@ if newH1
             f_pushAlt(1, cH, bar_index)
         if isPL
             f_pushAlt(-1, cL, bar_index)
+        if isPH or isPL
+            // a pivot just registered: the forming leg starts at
+            // its centre — the tail is the window's bars after it
+            float tHi = na
+            float tLo = na
+            for i = pivL + 1 to pivL + pivR
+                tHi := na(tHi) ? array.get(bH, i) : math.max(tHi, array.get(bH, i))
+                tLo := na(tLo) ? array.get(bL, i) : math.min(tLo, array.get(bL, i))
+            tailHi := tHi
+            tailLo := tLo
+        else
+            tailHi := na(tailHi) ? sH : math.max(tailHi, sH)
+            tailLo := na(tailLo) ? sL : math.min(tailLo, sL)
 
 // ── The live map: the last leg's two ends + the next swing beyond each ──
 nA = array.size(aT)
@@ -202,10 +241,40 @@ var bool   wasAbovePH = false
 var int    lastEv = 0
 newDay = bar_index > 0 and dayofmonth(time, "America/New_York") != dayofmonth(time[1], "America/New_York")
 if newDay and livePair
-    fNH := liveNH
-    fPH := livePH
-    fPL := livePL
-    fNL := liveNL
+    // Complete the forming leg before locking (Victor, 2026-12-06):
+    // if the record's last pivot is a low and price has since run to
+    // a higher high than the leg's high end, that extreme is the
+    // frozen prev high — the eye marks it even when it printed in
+    // the source day's last bar and could never confirm (SNDK's
+    // Thursday peak 107.59, missed all Friday). Mirror for lows.
+    float cNH = liveNH
+    float cPH = livePH
+    float cPL = livePL
+    float cNL = liveNL
+    int lastT = array.get(aT, nA - 1)
+    float lastP = array.get(aP, nA - 1)
+    if lastT == -1 and not na(tailHi) and tailHi > cPH
+        cPH := tailHi
+        cPL := lastP
+        cNH := na
+        if nA >= 3
+            for i = nA - 2 to 0
+                if array.get(aT, i) == 1 and array.get(aP, i) > cPH
+                    cNH := array.get(aP, i)
+                    break
+    else if lastT == 1 and not na(tailLo) and tailLo < cPL
+        cPL := tailLo
+        cPH := lastP
+        cNL := na
+        if nA >= 3
+            for i = nA - 2 to 0
+                if array.get(aT, i) == -1 and array.get(aP, i) < cPL
+                    cNL := array.get(aP, i)
+                    break
+    fNH := cNH
+    fPH := cPH
+    fPL := cPL
+    fNL := cNL
     fStartBar := bar_index
     fFrom := f_dowName(dayofweek(time[1], "America/New_York"))
     wasBelowPL := false
