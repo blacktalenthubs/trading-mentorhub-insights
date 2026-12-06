@@ -1,5 +1,5 @@
 //@version=5
-// four-lines v2026.12.06.7 — version is in the indicator title too: if the chart legend
+// four-lines v2026.12.06.8 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
 // THE FOUR LINES — who is in control (Victor, 2026-12-05, his words):
@@ -15,7 +15,12 @@
 // chart's day) the map locks from the swings known at the prior day's end,
 // draws across the new day only, and trades all day. No intraday updates.
 //
-// v2026.12.06.7 — LINES RUN LEFT, STYLE INPUTS, HUD CUT TO THE
+// v2026.12.06.8 — COMPILE FIX ONLY: f_conf and the day/week
+// fetches move above the drawing section (Pine declares before
+// use; v.7's tag confluence called f_conf before its definition
+// and failed to compile). No behaviour change.
+//
+// // v2026.12.06.8 — LINES RUN LEFT, STYLE INPUTS, HUD CUT TO THE
 // VERDICT (Victor, 2026-12-06, on the BUG chart: "we got
 // better"). The lines now extend LEFT across the whole chart
 // (extend.left, the 4h Pine's way) while still ending at their
@@ -28,7 +33,7 @@
 // BUYERS IN CONTROL / SELLERS IN CONTROL / NO ONE IN CONTROL,
 // nothing else — and the 4H trend.
 //
-// // v2026.12.06.7 — TAGS TERMINATE THE LINES, HUD MARKS ONLY,
+// // v2026.12.06.8 — TAGS TERMINATE THE LINES, HUD MARKS ONLY,
 // NEXT SESSION'S MAP AFTER THE CLOSE (Victor, 2026-12-06, on the
 // .5 screenshot). Three corrections: (1) "the tags terminate the
 // lines to the right, not tags in the middle of the lines" — the
@@ -46,7 +51,7 @@
 // next session". Live sessions keep the frozen map untouched,
 // and the next open roll freezes that same leg for trading.
 //
-// // v2026.12.06.7 — HUD GOES VERTICAL + CONFLUENCE + 4H TREND
+// // v2026.12.06.8 — HUD GOES VERTICAL + CONFLUENCE + 4H TREND
 // (Victor, 2026-12-06): the old single-line Map row is gone; each
 // line now gets its own HUD row so the panel reads top-to-bottom
 // at a glance. Added: (1) confluence — a line within 0.15% of the
@@ -61,7 +66,7 @@
 // candles to the right edge on every timeframe, 5m included —
 // verified on a 5-minute chart in this build's check.
 //
-// // v2026.12.06.7 — THE FREEZE COMPLETES THE FORMING LEG (Victor,
+// // v2026.12.06.8 — THE FREEZE COMPLETES THE FORMING LEG (Victor,
 // 2026-12-06, on SNDK: "your previous fix isn't still picking the
 // Thursday hourly swing high correctly... weird we pick the hourly
 // swing low correctly"). Root cause, proven on the record: a pivot
@@ -83,7 +88,7 @@
 // unchanged, and every changed map moved only outward at a
 // day-end tail.
 //
-// // v2026.12.06.7: the .2 rays still stopped at their tags in the live
+// // v2026.12.06.8: the .2 rays still stopped at their tags in the live
 // check. A three-line mechanism test on Victor's own chart (RAY TEST,
 // 2026-12-06) isolated why: a ray whose second point sits IN THE
 // FUTURE (bar_index + tag offset, as .1/.2 drew) renders only up to
@@ -93,7 +98,7 @@
 // last bar and ray from there; the tags keep their fan offsets, so
 // each tag sits ON its line's ray, past the last candle.
 //
-// // v2026.12.06.7 rays: the first .1 build's finite +40-bar extension
+// // v2026.12.06.8 rays: the first .1 build's finite +40-bar extension
 // did NOT show in TradingView — verified live 2026-12-06: it compiled
 // clean and the legend showed the 40 input, but the lines still
 // stopped at their tags, clipped at the chart's right margin. The
@@ -162,7 +167,7 @@
 //       in the bottom band, low lost  → SELLERS IN CONTROL
 //       under the next low            → SELLERS TOOK THE BOTTOM LINE
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("Four Lines — who is in control v2026.12.06.7", shorttitle = "Four Lines v2026.12.06.7", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
+indicator("Four Lines — who is in control v2026.12.06.8", shorttitle = "Four Lines v2026.12.06.8", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
 
 // ── Inputs ──
 grpS = "Swings"
@@ -215,7 +220,7 @@ f_pushAlt(tp, pr, br) =>
 var float[] bH = array.new_float()
 var float[] bL = array.new_float()
 // The forming leg's extremes since the last confirmed pivot's centre —
-// what the freeze completes the leg with (v2026.12.06.7, see the header).
+// what the freeze completes the leg with (v2026.12.06.8, see the header).
 var float tailHi = na
 var float tailLo = na
 newH1 = not na(sH) and (na(sH[1]) or sH != sH[1] or sL != sL[1] or sC != sC[1])
@@ -410,6 +415,37 @@ if frozenOn
         zoneTxt := "SELLERS IN CONTROL"
         zoneCol := color.new(#b71c1c, 0)
 
+// ── Day / week levels (confluence) and the 4H trend read ──
+// Defined ABOVE the drawing on purpose: Pine wants a function
+// declared before anything calls it — v.7 put the confluence
+// marks on the tags (in the drawing) while f_conf still lived
+// down here, and the compile failed with "Could not find
+// function or function reference 'f_conf'" (Victor, 2026-12-06).
+// Prior day high/low and prior week high/low/close, fetched as
+// completed-bar values ([1] + lookahead_on, the settled pattern).
+// A four-lines level within 0.15% of one of them is confluent —
+// Victor's STRONG band from the one-candle design. (TV daily bars
+// are exchange days; for crypto they are UTC days, so the crypto
+// day levels can sit a few hours off the ET-day freeze.)
+[dH, dL] = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+[wH, wL, wC] = request.security(syminfo.tickerid, "W", [high[1], low[1], close[1]], lookahead = barmerge.lookahead_on)
+f_band(p, x) =>
+    not na(x) and math.abs(p - x) <= p * 0.0015
+f_conf(p) =>
+    s = ""
+    if f_band(p, dH)
+        s := s + " · = PDH"
+    if f_band(p, dL)
+        s := s + " · = PDL"
+    if f_band(p, wH)
+        s := s + " · = PWH"
+    if f_band(p, wL)
+        s := s + " · = PWL"
+    if f_band(p, wC)
+        s := s + " · = PWC"
+    s
+
+
 // ── Drawing: the frozen lines, from today's first bar to the tags ──
 var line  lnNH = na
 var line  lnPH = na
@@ -479,31 +515,6 @@ if frozenOn
         lnNL := na
         label.delete(lbNL)
         lbNL := na
-
-// ── Day / week levels (confluence) and the 4H trend read ──
-// Prior day high/low and prior week high/low/close, fetched as
-// completed-bar values ([1] + lookahead_on, the settled pattern).
-// A four-lines level within 0.15% of one of them is confluent —
-// Victor's STRONG band from the one-candle design. (TV daily bars
-// are exchange days; for crypto they are UTC days, so the crypto
-// day levels can sit a few hours off the ET-day freeze.)
-[dH, dL] = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead = barmerge.lookahead_on)
-[wH, wL, wC] = request.security(syminfo.tickerid, "W", [high[1], low[1], close[1]], lookahead = barmerge.lookahead_on)
-f_band(p, x) =>
-    not na(x) and math.abs(p - x) <= p * 0.0015
-f_conf(p) =>
-    s = ""
-    if f_band(p, dH)
-        s := s + " · = PDH"
-    if f_band(p, dL)
-        s := s + " · = PDL"
-    if f_band(p, wH)
-        s := s + " · = PWH"
-    if f_band(p, wL)
-        s := s + " · = PWL"
-    if f_band(p, wC)
-        s := s + " · = PWC"
-    s
 
 // The 4H trend, from the last six completed 4H bars: compare the
 // last two swing highs and the last two swing lows (a bar that
