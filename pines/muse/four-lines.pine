@@ -1,5 +1,5 @@
 //@version=5
-// four-lines v2026.12.06.11 — version is in the indicator title too: if the chart legend
+// four-lines v2026.12.06.12 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
 // THE FOUR LINES — who is in control (Victor, 2026-12-05, his words):
@@ -15,7 +15,13 @@
 // chart's day) the map locks from the swings known at the prior day's end,
 // draws across the new day only, and trades all day. No intraday updates.
 //
-// v2026.12.06.11 — SMA CONFLUENCE on the tags (Victor,
+// v2026.12.06.12 — TAG FORMAT (Victor, 2026-12-06: "why do
+// you put =? Just add pwh + …"): the confluence marks drop
+// the "· =" — a tag now reads "PREV LOW 729.61 + PWH", and
+// stacked marks join with + ("NEXT LOW 729.20 + PWH + PWC",
+// "PREV LOW 705.63 + 21 SMA"). Nothing else changed.
+//
+// v2026.12.06.12 — SMA CONFLUENCE on the tags (Victor,
 // 2026-12-06): the confluence marks now include the daily
 // 8/21/50/200 SMAs, same 0.15% band, completed daily values
 // so the marks never move intraday. A swing level sitting
@@ -23,12 +29,12 @@
 // like any other confluence — how important the level is,
 // at a glance. Levels and maps are unchanged.
 //
-// v2026.12.06.11 — COMPILE FIX ONLY: v.9's rewrite dropped the
+// v2026.12.06.12 — COMPILE FIX ONLY: v.9's rewrite dropped the
 // lastP declaration that the legBar lines below still use
 // ("Undeclared identifier 'lastP'", Victor, 2026-12-06). The
 // declaration is restored; the ladder rule is unchanged.
 //
-// v2026.12.06.11 — VICTOR'S LADDER RULE, ON TRIAL (his SPY/QQQ
+// v2026.12.06.12 — VICTOR'S LADDER RULE, ON TRIAL (his SPY/QQQ
 // charts, 2026-12-06: "lets try it and if it reflects what i
 // want i will know"): the completion is now ASYMMETRIC. A
 // fresh high in a run still promotes to prev high at once;
@@ -40,12 +46,12 @@
 // slot — same shelf), QQQ prev low 657.35, next low 651.61.
 // The alert lane's port carries the identical rule.
 //
-// v2026.12.06.11 — COMPILE FIX ONLY: f_conf and the day/week
+// v2026.12.06.12 — COMPILE FIX ONLY: f_conf and the day/week
 // fetches move above the drawing section (Pine declares before
 // use; v.7's tag confluence called f_conf before its definition
 // and failed to compile). No behaviour change.
 //
-// // v2026.12.06.11 — LINES RUN LEFT, STYLE INPUTS, HUD CUT TO THE
+// // v2026.12.06.12 — LINES RUN LEFT, STYLE INPUTS, HUD CUT TO THE
 // VERDICT (Victor, 2026-12-06, on the BUG chart: "we got
 // better"). The lines now extend LEFT across the whole chart
 // (extend.left, the 4h Pine's way) while still ending at their
@@ -58,7 +64,7 @@
 // BUYERS IN CONTROL / SELLERS IN CONTROL / NO ONE IN CONTROL,
 // nothing else — and the 4H trend.
 //
-// // v2026.12.06.11 — TAGS TERMINATE THE LINES, HUD MARKS ONLY,
+// // v2026.12.06.12 — TAGS TERMINATE THE LINES, HUD MARKS ONLY,
 // NEXT SESSION'S MAP AFTER THE CLOSE (Victor, 2026-12-06, on the
 // .5 screenshot). Three corrections: (1) "the tags terminate the
 // lines to the right, not tags in the middle of the lines" — the
@@ -76,7 +82,7 @@
 // next session". Live sessions keep the frozen map untouched,
 // and the next open roll freezes that same leg for trading.
 //
-// // v2026.12.06.11 — HUD GOES VERTICAL + CONFLUENCE + 4H TREND
+// // v2026.12.06.12 — HUD GOES VERTICAL + CONFLUENCE + 4H TREND
 // (Victor, 2026-12-06): the old single-line Map row is gone; each
 // line now gets its own HUD row so the panel reads top-to-bottom
 // at a glance. Added: (1) confluence — a line within 0.15% of the
@@ -91,7 +97,7 @@
 // candles to the right edge on every timeframe, 5m included —
 // verified on a 5-minute chart in this build's check.
 //
-// // v2026.12.06.11 — THE FREEZE COMPLETES THE FORMING LEG (Victor,
+// // v2026.12.06.12 — THE FREEZE COMPLETES THE FORMING LEG (Victor,
 // 2026-12-06, on SNDK: "your previous fix isn't still picking the
 // Thursday hourly swing high correctly... weird we pick the hourly
 // swing low correctly"). Root cause, proven on the record: a pivot
@@ -113,7 +119,7 @@
 // unchanged, and every changed map moved only outward at a
 // day-end tail.
 //
-// // v2026.12.06.11: the .2 rays still stopped at their tags in the live
+// // v2026.12.06.12: the .2 rays still stopped at their tags in the live
 // check. A three-line mechanism test on Victor's own chart (RAY TEST,
 // 2026-12-06) isolated why: a ray whose second point sits IN THE
 // FUTURE (bar_index + tag offset, as .1/.2 drew) renders only up to
@@ -123,7 +129,7 @@
 // last bar and ray from there; the tags keep their fan offsets, so
 // each tag sits ON its line's ray, past the last candle.
 //
-// // v2026.12.06.11 rays: the first .1 build's finite +40-bar extension
+// // v2026.12.06.12 rays: the first .1 build's finite +40-bar extension
 // did NOT show in TradingView — verified live 2026-12-06: it compiled
 // clean and the legend showed the 40 input, but the lines still
 // stopped at their tags, clipped at the chart's right margin. The
@@ -192,7 +198,7 @@
 //       in the bottom band, low lost  → SELLERS IN CONTROL
 //       under the next low            → SELLERS TOOK THE BOTTOM LINE
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("Four Lines — who is in control v2026.12.06.11", shorttitle = "Four Lines v2026.12.06.11", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
+indicator("Four Lines — who is in control v2026.12.06.12", shorttitle = "Four Lines v2026.12.06.12", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
 
 // ── Inputs ──
 grpS = "Swings"
@@ -245,7 +251,7 @@ f_pushAlt(tp, pr, br) =>
 var float[] bH = array.new_float()
 var float[] bL = array.new_float()
 // The forming leg's extremes since the last confirmed pivot's centre —
-// what the freeze completes the leg with (v2026.12.06.11, see the header).
+// what the freeze completes the leg with (v2026.12.06.12, see the header).
 var float tailHi = na
 var float tailLo = na
 newH1 = not na(sH) and (na(sH[1]) or sH != sH[1] or sL != sL[1] or sC != sC[1])
@@ -468,23 +474,23 @@ f_band(p, x) =>
 f_conf(p) =>
     s = ""
     if f_band(p, dH)
-        s := s + " · = PDH"
+        s := s + " + PDH"
     if f_band(p, dL)
-        s := s + " · = PDL"
+        s := s + " + PDL"
     if f_band(p, wH)
-        s := s + " · = PWH"
+        s := s + " + PWH"
     if f_band(p, wL)
-        s := s + " · = PWL"
+        s := s + " + PWL"
     if f_band(p, wC)
-        s := s + " · = PWC"
+        s := s + " + PWC"
     if f_band(p, s8)
-        s := s + " · = 8 SMA"
+        s := s + " + 8 SMA"
     if f_band(p, s21)
-        s := s + " · = 21 SMA"
+        s := s + " + 21 SMA"
     if f_band(p, s50)
-        s := s + " · = 50 SMA"
+        s := s + " + 50 SMA"
     if f_band(p, s200)
-        s := s + " · = 200 SMA"
+        s := s + " + 200 SMA"
     s
 
 
