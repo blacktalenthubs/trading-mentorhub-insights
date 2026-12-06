@@ -1,5 +1,5 @@
 //@version=5
-// four-lines v2026.12.06.9 — version is in the indicator title too: if the chart legend
+// four-lines v2026.12.06.10 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
 // THE FOUR LINES — who is in control (Victor, 2026-12-05, his words):
@@ -15,7 +15,12 @@
 // chart's day) the map locks from the swings known at the prior day's end,
 // draws across the new day only, and trades all day. No intraday updates.
 //
-// v2026.12.06.9 — VICTOR'S LADDER RULE, ON TRIAL (his SPY/QQQ
+// v2026.12.06.10 — COMPILE FIX ONLY: v.9's rewrite dropped the
+// lastP declaration that the legBar lines below still use
+// ("Undeclared identifier 'lastP'", Victor, 2026-12-06). The
+// declaration is restored; the ladder rule is unchanged.
+//
+// v2026.12.06.10 — VICTOR'S LADDER RULE, ON TRIAL (his SPY/QQQ
 // charts, 2026-12-06: "lets try it and if it reflects what i
 // want i will know"): the completion is now ASYMMETRIC. A
 // fresh high in a run still promotes to prev high at once;
@@ -27,12 +32,12 @@
 // slot — same shelf), QQQ prev low 657.35, next low 651.61.
 // The alert lane's port carries the identical rule.
 //
-// v2026.12.06.9 — COMPILE FIX ONLY: f_conf and the day/week
+// v2026.12.06.10 — COMPILE FIX ONLY: f_conf and the day/week
 // fetches move above the drawing section (Pine declares before
 // use; v.7's tag confluence called f_conf before its definition
 // and failed to compile). No behaviour change.
 //
-// // v2026.12.06.9 — LINES RUN LEFT, STYLE INPUTS, HUD CUT TO THE
+// // v2026.12.06.10 — LINES RUN LEFT, STYLE INPUTS, HUD CUT TO THE
 // VERDICT (Victor, 2026-12-06, on the BUG chart: "we got
 // better"). The lines now extend LEFT across the whole chart
 // (extend.left, the 4h Pine's way) while still ending at their
@@ -45,7 +50,7 @@
 // BUYERS IN CONTROL / SELLERS IN CONTROL / NO ONE IN CONTROL,
 // nothing else — and the 4H trend.
 //
-// // v2026.12.06.9 — TAGS TERMINATE THE LINES, HUD MARKS ONLY,
+// // v2026.12.06.10 — TAGS TERMINATE THE LINES, HUD MARKS ONLY,
 // NEXT SESSION'S MAP AFTER THE CLOSE (Victor, 2026-12-06, on the
 // .5 screenshot). Three corrections: (1) "the tags terminate the
 // lines to the right, not tags in the middle of the lines" — the
@@ -63,7 +68,7 @@
 // next session". Live sessions keep the frozen map untouched,
 // and the next open roll freezes that same leg for trading.
 //
-// // v2026.12.06.9 — HUD GOES VERTICAL + CONFLUENCE + 4H TREND
+// // v2026.12.06.10 — HUD GOES VERTICAL + CONFLUENCE + 4H TREND
 // (Victor, 2026-12-06): the old single-line Map row is gone; each
 // line now gets its own HUD row so the panel reads top-to-bottom
 // at a glance. Added: (1) confluence — a line within 0.15% of the
@@ -78,7 +83,7 @@
 // candles to the right edge on every timeframe, 5m included —
 // verified on a 5-minute chart in this build's check.
 //
-// // v2026.12.06.9 — THE FREEZE COMPLETES THE FORMING LEG (Victor,
+// // v2026.12.06.10 — THE FREEZE COMPLETES THE FORMING LEG (Victor,
 // 2026-12-06, on SNDK: "your previous fix isn't still picking the
 // Thursday hourly swing high correctly... weird we pick the hourly
 // swing low correctly"). Root cause, proven on the record: a pivot
@@ -100,7 +105,7 @@
 // unchanged, and every changed map moved only outward at a
 // day-end tail.
 //
-// // v2026.12.06.9: the .2 rays still stopped at their tags in the live
+// // v2026.12.06.10: the .2 rays still stopped at their tags in the live
 // check. A three-line mechanism test on Victor's own chart (RAY TEST,
 // 2026-12-06) isolated why: a ray whose second point sits IN THE
 // FUTURE (bar_index + tag offset, as .1/.2 drew) renders only up to
@@ -110,7 +115,7 @@
 // last bar and ray from there; the tags keep their fan offsets, so
 // each tag sits ON its line's ray, past the last candle.
 //
-// // v2026.12.06.9 rays: the first .1 build's finite +40-bar extension
+// // v2026.12.06.10 rays: the first .1 build's finite +40-bar extension
 // did NOT show in TradingView — verified live 2026-12-06: it compiled
 // clean and the legend showed the 40 input, but the lines still
 // stopped at their tags, clipped at the chart's right margin. The
@@ -179,7 +184,7 @@
 //       in the bottom band, low lost  → SELLERS IN CONTROL
 //       under the next low            → SELLERS TOOK THE BOTTOM LINE
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("Four Lines — who is in control v2026.12.06.9", shorttitle = "Four Lines v2026.12.06.9", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
+indicator("Four Lines — who is in control v2026.12.06.10", shorttitle = "Four Lines v2026.12.06.10", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
 
 // ── Inputs ──
 grpS = "Swings"
@@ -232,7 +237,7 @@ f_pushAlt(tp, pr, br) =>
 var float[] bH = array.new_float()
 var float[] bL = array.new_float()
 // The forming leg's extremes since the last confirmed pivot's centre —
-// what the freeze completes the leg with (v2026.12.06.9, see the header).
+// what the freeze completes the leg with (v2026.12.06.10, see the header).
 var float tailHi = na
 var float tailLo = na
 newH1 = not na(sH) and (na(sH[1]) or sH != sH[1] or sL != sL[1] or sC != sC[1])
@@ -315,6 +320,7 @@ if livePair
     cmpPH := livePH
     cmpPL := livePL
     cmpNL := liveNL
+    float lastP = array.get(aP, nA - 1)
     // High side: a fresh high in a run counts right away
     // (Victor's SNDK rule) — if price ran above the leg's
     // high end, that extreme is the prev high, whichever
