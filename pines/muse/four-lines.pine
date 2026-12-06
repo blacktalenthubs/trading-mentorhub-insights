@@ -1,5 +1,5 @@
 //@version=5
-// four-lines v2026.12.06.2 — version is in the indicator title too: if the chart legend
+// four-lines v2026.12.06.3 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
 // THE FOUR LINES — who is in control (Victor, 2026-12-05, his words):
@@ -15,7 +15,17 @@
 // chart's day) the map locks from the swings known at the prior day's end,
 // draws across the new day only, and trades all day. No intraday updates.
 //
-// v2026.12.06.2 rays: the first .1 build's finite +40-bar extension
+// v2026.12.06.3: the .2 rays still stopped at their tags in the live
+// check. A three-line mechanism test on Victor's own chart (RAY TEST,
+// 2026-12-06) isolated why: a ray whose second point sits IN THE
+// FUTURE (bar_index + tag offset, as .1/.2 drew) renders only up to
+// that point, while a ray ending AT the last bar (x2 = bar_index)
+// runs to the price axis in every view, panned or not — and a plain
+// line to bar_index + 100 does too. So the four lines now end at the
+// last bar and ray from there; the tags keep their fan offsets, so
+// each tag sits ON its line's ray, past the last candle.
+//
+// // v2026.12.06.3 rays: the first .1 build's finite +40-bar extension
 // did NOT show in TradingView — verified live 2026-12-06: it compiled
 // clean and the legend showed the 40 input, but the lines still
 // stopped at their tags, clipped at the chart's right margin. The
@@ -84,7 +94,7 @@
 //       in the bottom band, low lost  → SELLERS IN CONTROL
 //       under the next low            → SELLERS TOOK THE BOTTOM LINE
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("Four Lines — who is in control v2026.12.06.2", shorttitle = "Four Lines v2026.12.06.2", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
+indicator("Four Lines — who is in control v2026.12.06.3", shorttitle = "Four Lines v2026.12.06.3", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
 
 // ── Inputs ──
 grpS = "Swings"
@@ -267,14 +277,14 @@ if frozenOn
     offNL = hasNL ? (math.abs(fNL - fPL) <= fPL * 0.005 ? offPL + 7 : tagBars) : tagBars
     if hasNH
         if na(lnNH)
-            lnNH := line.new(fStartBar, fNH, bar_index + offNH, fNH, xloc = xloc.bar_index, color = cHi, width = 1, style = line.style_dashed, extend = extend.right)
+            lnNH := line.new(fStartBar, fNH, bar_index, fNH, xloc = xloc.bar_index, color = cHi, width = 1, style = line.style_dashed, extend = extend.right)
         else
             line.set_xy1(lnNH, fStartBar, fNH)
-            line.set_xy2(lnNH, bar_index + offNH, fNH)
+            line.set_xy2(lnNH, bar_index, fNH)
         if na(lbNH)
-            lbNH := label.new(bar_index + offNH, fNH, "NEXT HIGH " + str.tostring(fNH, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 25), textcolor = color.white, size = size.small, yloc = yloc.price)
+            lbNH := label.new(bar_index, fNH, "NEXT HIGH " + str.tostring(fNH, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 25), textcolor = color.white, size = size.small, yloc = yloc.price)
         else
-            label.set_xy(lbNH, bar_index + offNH, fNH)
+            label.set_xy(lbNH, bar_index, fNH)
             label.set_text(lbNH, "NEXT HIGH " + str.tostring(fNH, format.mintick))
     if not hasNH and not na(lnNH)
         line.delete(lnNH)
@@ -282,35 +292,35 @@ if frozenOn
         label.delete(lbNH)
         lbNH := na
     if na(lnPH)
-        lnPH := line.new(fStartBar, fPH, bar_index + offPH, fPH, xloc = xloc.bar_index, color = cHi, width = 2, extend = extend.right)
+        lnPH := line.new(fStartBar, fPH, bar_index, fPH, xloc = xloc.bar_index, color = cHi, width = 2, extend = extend.right)
     else
         line.set_xy1(lnPH, fStartBar, fPH)
-        line.set_xy2(lnPH, bar_index + offPH, fPH)
+        line.set_xy2(lnPH, bar_index, fPH)
     if na(lnPL)
-        lnPL := line.new(fStartBar, fPL, bar_index + offPL, fPL, xloc = xloc.bar_index, color = cLo, width = 2, extend = extend.right)
+        lnPL := line.new(fStartBar, fPL, bar_index, fPL, xloc = xloc.bar_index, color = cLo, width = 2, extend = extend.right)
     else
         line.set_xy1(lnPL, fStartBar, fPL)
-        line.set_xy2(lnPL, bar_index + offPL, fPL)
+        line.set_xy2(lnPL, bar_index, fPL)
     if na(lbPH)
-        lbPH := label.new(bar_index + offPH, fPH, "PREV HIGH " + str.tostring(fPH, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 10), textcolor = color.white, size = size.small, yloc = yloc.price)
+        lbPH := label.new(bar_index, fPH, "PREV HIGH " + str.tostring(fPH, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 10), textcolor = color.white, size = size.small, yloc = yloc.price)
     else
-        label.set_xy(lbPH, bar_index + offPH, fPH)
+        label.set_xy(lbPH, bar_index, fPH)
         label.set_text(lbPH, "PREV HIGH " + str.tostring(fPH, format.mintick))
     if na(lbPL)
-        lbPL := label.new(bar_index + offPL, fPL, "PREV LOW " + str.tostring(fPL, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cLo, 10), textcolor = color.white, size = size.small, yloc = yloc.price)
+        lbPL := label.new(bar_index, fPL, "PREV LOW " + str.tostring(fPL, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cLo, 10), textcolor = color.white, size = size.small, yloc = yloc.price)
     else
-        label.set_xy(lbPL, bar_index + offPL, fPL)
+        label.set_xy(lbPL, bar_index, fPL)
         label.set_text(lbPL, "PREV LOW " + str.tostring(fPL, format.mintick))
     if hasNL
         if na(lnNL)
-            lnNL := line.new(fStartBar, fNL, bar_index + offNL, fNL, xloc = xloc.bar_index, color = cLo, width = 1, style = line.style_dashed, extend = extend.right)
+            lnNL := line.new(fStartBar, fNL, bar_index, fNL, xloc = xloc.bar_index, color = cLo, width = 1, style = line.style_dashed, extend = extend.right)
         else
             line.set_xy1(lnNL, fStartBar, fNL)
-            line.set_xy2(lnNL, bar_index + offNL, fNL)
+            line.set_xy2(lnNL, bar_index, fNL)
         if na(lbNL)
-            lbNL := label.new(bar_index + offNL, fNL, "NEXT LOW " + str.tostring(fNL, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cLo, 25), textcolor = color.white, size = size.small, yloc = yloc.price)
+            lbNL := label.new(bar_index, fNL, "NEXT LOW " + str.tostring(fNL, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cLo, 25), textcolor = color.white, size = size.small, yloc = yloc.price)
         else
-            label.set_xy(lbNL, bar_index + offNL, fNL)
+            label.set_xy(lbNL, bar_index, fNL)
             label.set_text(lbNL, "NEXT LOW " + str.tostring(fNL, format.mintick))
     if not hasNL and not na(lnNL)
         line.delete(lnNL)
