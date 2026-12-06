@@ -1,5 +1,5 @@
 //@version=5
-// four-lines v2026.12.05.4 — version is in the indicator title too: if the chart legend
+// four-lines v2026.12.05.5 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
 // THE FOUR LINES — who is in control (Victor, 2026-12-05, his words):
@@ -14,6 +14,11 @@
 // The four lines are FROZEN per day: at the day roll (midnight ET, the 24h
 // chart's day) the map locks from the swings known at the prior day's end,
 // draws across the new day only, and trades all day. No intraday updates.
+//
+// v.5 FIX (Victor's BTC chart, 2026-12-05): a line that is ABSENT in today's
+// map is now DELETED. v.4 never removed the old drawings, so BTC showed a
+// phantom "NEXT LOW 51119.68" from an older map while the HUD said "Next
+// low: none below". Absent means absent — no line, no tag.
 //
 // v.4 FIXES (Victor's live check, 2026-12-05: "the high for bullish ones are
 // not getting picked — ANT we got it — MSFT seems to get it wrong too saying
@@ -46,7 +51,7 @@
 //       in the bottom band, low lost  → SELLERS IN CONTROL
 //       under the next low            → SELLERS TOOK THE BOTTOM LINE
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("Four Lines — who is in control v2026.12.05.4", shorttitle = "Four Lines v2026.12.05.4", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
+indicator("Four Lines — who is in control v2026.12.05.5", shorttitle = "Four Lines v2026.12.05.5", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
 
 // ── Inputs ──
 grpS = "Swings"
@@ -214,6 +219,11 @@ if frozenOn
         else
             label.set_xy(lbNH, bar_index + offNH, fNH)
             label.set_text(lbNH, "NEXT HIGH " + str.tostring(fNH, format.mintick))
+    if not hasNH and not na(lnNH)
+        line.delete(lnNH)
+        lnNH := na
+        label.delete(lbNH)
+        lbNH := na
     if na(lnPH)
         lnPH := line.new(fStartBar, fPH, bar_index + offPH, fPH, xloc = xloc.bar_index, color = cHi, width = 2)
     else
@@ -245,6 +255,11 @@ if frozenOn
         else
             label.set_xy(lbNL, bar_index + offNL, fNL)
             label.set_text(lbNL, "NEXT LOW " + str.tostring(fNL, format.mintick))
+    if not hasNL and not na(lnNL)
+        line.delete(lnNL)
+        lnNL := na
+        label.delete(lbNL)
+        lbNL := na
 
 // ── HUD: whose lines these are, the verdict, and the map in words ──
 var table hud = showHud ? table.new(position.top_right, 2, 3, bgcolor = color.new(#0d1318, 5), frame_color = color.new(color.gray, 60), frame_width = 1, border_color = color.new(color.gray, 85), border_width = 1) : na
