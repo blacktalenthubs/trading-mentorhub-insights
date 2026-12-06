@@ -1,0 +1,372 @@
+//@version=5
+// four-lines v2026.12.06.4 — version is in the indicator title too: if the chart legend
+// does not show this exact version, the chart is running an older copy.
+// ─────────────────────────────────────────────────────────────────────────────
+// v2026.12.06.4 (Victor, 2026-12-06, SNDK 1H: "it's not correctly picking some
+// highs and lows ... and I need that line a bit more extended into the candles"):
+//   1. PIVOT TIE-HANDLING — v.3 rejected a swing when ANY neighbour tied the centre
+//      on EITHER side (`>= cH` / `<= cL` for every i), so a FLAT / DOUBLE top (two
+//      roughly equal highs in the window) was dropped entirely and the map fell back
+//      to older, lower swings (SNDK's ~107 cluster was skipped, lines sat at 91/87).
+//      Now the centre wins ties on the LEFT (>=) and must be STRICTLY greater on the
+//      RIGHT (>) — the last bar of a flat top confirms ONE pivot. Symmetric for lows.
+//      This is the same class as Victor's earlier "the high for bullish ones are not
+//      getting picked" note.
+//   2. LEFT EXTENSION — the frozen lines began at today's first bar and rayed right;
+//      on the chart they started mid-screen, short of the candle structure. A new
+//      "Extend lines left into the candles (bars)" input (default 20) pulls each
+//      line's LEFT end back into the candles; the ray and the tags are unchanged.
+// ─────────────────────────────────────────────────────────────────────────────
+// THE FOUR LINES — who is in control (Victor, 2026-12-05, his words):
+// "It took me 13 years to figure this out. I look to the left on the one-hour
+// chart and mark the previous swing high and the previous swing low. Then I
+// look to the left and mark the next high above that and the next low below
+// it. These four lines show me who is in control of the market. That's my
+// whole chart. If the price is at the top two lines, sellers are in control."
+//
+// DAILY SETUP (Victor, 2026-12-05): "for each day we setup for tomorrow —
+// we draw Thursday lines to prepare for Friday market. I am on 24h charts."
+// The four lines are FROZEN per day: at the day roll (midnight ET, the 24h
+// chart's day) the map locks from the swings known at the prior day's end,
+// draws across the new day only, and trades all day. No intraday updates.
+//
+// v2026.12.06.3: the .2 rays still stopped at their tags in the live
+// check. A three-line mechanism test on Victor's own chart (RAY TEST,
+// 2026-12-06) isolated why: a ray whose second point sits IN THE
+// FUTURE (bar_index + tag offset, as .1/.2 drew) renders only up to
+// that point, while a ray ending AT the last bar (x2 = bar_index)
+// runs to the price axis in every view, panned or not — and a plain
+// line to bar_index + 100 does too. So the four lines now end at the
+// last bar and ray from there; the tags keep their fan offsets, so
+// each tag sits ON its line's ray, past the last candle.
+//
+// // v2026.12.06.3 rays: the first .1 build's finite +40-bar extension
+// did NOT show in TradingView — verified live 2026-12-06: it compiled
+// clean and the legend showed the 40 input, but the lines still
+// stopped at their tags, clipped at the chart's right margin. The
+// lines are now RAYS (extend.right): each runs from the day's start
+// through its tag and the live price all the way to the price axis,
+// at any scroll or zoom. The extension input is gone.
+//
+// v2026.12.06.1 (Victor, 2026-12-06 04:15 CT, on his ETH phone chart:
+// "make that line pass through the price a bit more — extend the lines a
+// bit into price levels"): the lines used to END at their tags, a few bars
+// past the last candle, so on his screen they stopped short of the live
+// price. Each line now runs on past its tag by the "Line extension" input
+// (default 40 bars); the tags stay where they were, the line passes
+// through them and through the price area to the right.
+//
+// v.6 FIX (Victor, 2026-12-05 22:07 CT: "why does the line change when i
+// go to 15mins — those hourly swings should stay lock to hourly so even
+// if i go to lower timeframe to take entry its not change"): v.5 read the
+// pivots off the CHART's own bars, so a 15m chart silently rebuilt the map
+// from 15m swings (his NVDA: 1H map 152.95/152.32/145.11/141.18 vs 15m map
+// 151.08/150.97/149.30/148.31). The swings now ALWAYS come from the
+// 1-hour bars: the last completed 1H bar is fetched with [1] + lookahead_on
+// (the settled pattern from the 4h-candle-close script), the pivot machine
+// steps only when that fetched triple changes — never on a fetched time —
+// and a pivot confirms when its centre bar is the unique high/low of the
+// stepped 1H window, the same rule the alert lane's port uses. The map is
+// identical on any chart at or below 1H; only the control read follows the
+// chart's own closes, which is the point — drop to 15m for the entry, the
+// lines stay the hourly lines. One cost: a swing centred in the last
+// pivR+1 hours of a day confirms after the roll and lands in the next
+// day's map (v.5's window was the last pivR hours on a 1H chart).
+//
+// v.5 FIX (Victor's BTC chart, 2026-12-05): a line that is ABSENT in today's
+// map is now DELETED. v.4 never removed the old drawings, so BTC showed a
+// phantom "NEXT LOW 51119.68" from an older map while the HUD said "Next
+// low: none below". Absent means absent — no line, no tag.
+//
+// v.4 FIXES (Victor's live check, 2026-12-05: "the high for bullish ones are
+// not getting picked — ANT we got it — MSFT seems to get it wrong too saying
+// buyer in control"):
+//   1. THE MAP IS NOW THE LAST COMPLETED SWING LEG. v.2/.3 took the newest
+//      pivot high and the newest pivot low independently; in a strong run
+//      the newest dip low sits ABOVE the newest confirmed high, the pair
+//      "crossed", and the freeze silently skipped — so BUG and PANW kept
+//      stale lines while they ran. v.4 keeps ONE alternating pivot record
+//      (same-type pivots merge to the more extreme print, the fib script's
+//      machine): the prev high / prev low are the two ends of the last leg,
+//      which always form a clean pair, in a run most of all.
+//   2. THE CONTROL READ AT THE BOTTOM WAS WRONG. The v.2/.3 mirror — "at
+//      the bottom two lines = buyers in control" — was Rumi's invention,
+//      and MSFT killed it: a name that closes through its prev low and sits
+//      in the bottom band has NOT been defended by anybody. Control now
+//      changes hands only on a close through a line, Victor's doctrine
+//      everywhere else: buyers get the bottom only by taking the prev low
+//      BACK (a close over it after being under it). A name sitting under a
+//      lost prev low reads SELLERS IN CONTROL until it does.
+//
+//   • Built for the 1H chart on 24h data. Swings are confirmed pivots only —
+//     a pivot is used after its right-side bars print, so nothing repaints.
+//   • Control, judged off closes against the frozen map:
+//       over the next high            → BUYERS TOOK THE TOP LINE
+//       at the top two lines          → SELLERS IN CONTROL (his rule)
+//       back inside after a rejection → SELLERS IN CONTROL (prev high held)
+//       inside the last swing range   → NO ONE IN CONTROL
+//       back inside on a reclaim      → BUYERS IN CONTROL (prev low retaken)
+//       in the bottom band, low lost  → SELLERS IN CONTROL
+//       under the next low            → SELLERS TOOK THE BOTTOM LINE
+// ─────────────────────────────────────────────────────────────────────────────
+indicator("Four Lines — who is in control v2026.12.06.4", shorttitle = "Four Lines v2026.12.06.4", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
+
+// ── Inputs ──
+grpS = "Swings"
+pivL = input.int(5, "Swing pivot bars left",  minval = 2, group = grpS, tooltip = "Swings always come from the 1-hour bars on 24h data, whatever timeframe the chart shows. A swing counts only after this many 1H bars on each side — no repainting.")
+pivR = input.int(5, "Swing pivot bars right", minval = 2, group = grpS)
+grpD = "Display"
+tagBars = input.int(8, "Tag distance (bars)", minval = 2, group = grpD)
+extLeft = input.int(20, "Extend lines left into the candles (bars)", minval = 0, group = grpD, tooltip = "Pulls each frozen line's LEFT end back into the candle structure. 0 = start at today's first bar (the old behaviour). The right-side ray and the tags are unchanged.")
+showHud = input.bool(true, "Show HUD", group = grpD)
+
+// ── One alternating pivot record (type +1 high / -1 low, price, bar) ──
+var int[]   aT = array.new_int()
+var float[] aP = array.new_float()
+var int[]   aB = array.new_int()
+
+f_pushAlt(tp, pr, br) =>
+    n = array.size(aT)
+    mode = n == 0 ? 0 : array.get(aT, n - 1) == tp ? 1 : 2
+    if mode == 0
+        array.push(aT, tp)
+        array.push(aP, pr)
+        array.push(aB, br)
+    if mode == 1
+        lastP = array.get(aP, n - 1)
+        ext = (tp == 1 and pr > lastP) or (tp == -1 and pr < lastP)
+        if ext
+            array.set(aP, n - 1, pr)
+            array.set(aB, n - 1, br)
+    if mode == 2
+        array.push(aT, tp)
+        array.push(aP, pr)
+        array.push(aB, br)
+    if array.size(aT) > 300
+        array.shift(aT)
+        array.shift(aP)
+        array.shift(aB)
+
+// ── The swings ALWAYS come from the 1-hour bars, whatever the chart shows ──
+// Fetch the last completed 1H bar ([1] + lookahead_on, the settled pattern
+// from 4h-candle-close.pine) and step the pivot machine only when that
+// fetched (high, low, close) triple changes — never on a fetched time
+// (AGENTS.md: same-timeframe fetched times come back na; values are fine).
+[sH, sL, sC] = request.security(syminfo.tickerid, "60", [high[1], low[1], close[1]], lookahead = barmerge.lookahead_on)
+var float[] bH = array.new_float()
+var float[] bL = array.new_float()
+newH1 = not na(sH) and (na(sH[1]) or sH != sH[1] or sL != sL[1] or sC != sC[1])
+if newH1
+    array.push(bH, sH)
+    array.push(bL, sL)
+    if array.size(bH) > pivL + pivR + 1
+        array.shift(bH)
+        array.shift(bL)
+    if array.size(bH) == pivL + pivR + 1
+        cH = array.get(bH, pivL)
+        cL = array.get(bL, pivL)
+        isPH = true
+        isPL = true
+        // Tie-handling (v.4): the centre wins ties on the LEFT (>=) and must be
+        // STRICTLY greater on the RIGHT (>). v.3 used `>=` on BOTH sides, so a flat
+        // / double top (equal highs in the window) was rejected outright and the
+        // swing was skipped — the "highs not getting picked" bug. Now the last bar
+        // of a flat top confirms one pivot. Symmetric for lows.
+        for i = 0 to pivL + pivR
+            if i != pivL
+                hi = array.get(bH, i)
+                lo = array.get(bL, i)
+                if i < pivL
+                    if hi > cH
+                        isPH := false
+                    if lo < cL
+                        isPL := false
+                else
+                    if hi >= cH
+                        isPH := false
+                    if lo <= cL
+                        isPL := false
+        if isPH
+            f_pushAlt(1, cH, bar_index)
+        if isPL
+            f_pushAlt(-1, cL, bar_index)
+
+// ── The live map: the last leg's two ends + the next swing beyond each ──
+nA = array.size(aT)
+float livePH = na
+float livePL = na
+float liveNH = na
+float liveNL = na
+if nA >= 2
+    pA = array.get(aP, nA - 2)
+    pB = array.get(aP, nA - 1)
+    hiIdx = pA > pB ? nA - 2 : nA - 1
+    loIdx = pA > pB ? nA - 1 : nA - 2
+    livePH := math.max(pA, pB)
+    livePL := math.min(pA, pB)
+    if hiIdx >= 1
+        for i = hiIdx - 1 to 0
+            if array.get(aT, i) == 1 and array.get(aP, i) > livePH
+                liveNH := array.get(aP, i)
+                break
+    if loIdx >= 1
+        for i = loIdx - 1 to 0
+            if array.get(aT, i) == -1 and array.get(aP, i) < livePL
+                liveNL := array.get(aP, i)
+                break
+livePair = not na(livePH) and not na(livePL) and livePH > livePL
+
+// ── The daily freeze: at the ET day roll, lock the map for the new day ──
+f_dowName(d) =>
+    d == 1 ? "Sunday" : d == 2 ? "Monday" : d == 3 ? "Tuesday" : d == 4 ? "Wednesday" : d == 5 ? "Thursday" : d == 6 ? "Friday" : "Saturday"
+
+var float  fNH = na
+var float  fPH = na
+var float  fPL = na
+var float  fNL = na
+var int    fStartBar = na
+var string fFrom = ""
+var bool   wasBelowPL = false
+var bool   wasAbovePH = false
+var int    lastEv = 0
+newDay = bar_index > 0 and dayofmonth(time, "America/New_York") != dayofmonth(time[1], "America/New_York")
+if newDay and livePair
+    fNH := liveNH
+    fPH := livePH
+    fPL := livePL
+    fNL := liveNL
+    fStartBar := bar_index
+    fFrom := f_dowName(dayofweek(time[1], "America/New_York"))
+    wasBelowPL := false
+    wasAbovePH := false
+    lastEv := 0
+frozenOn = not na(fPH) and not na(fPL)
+hasNH = frozenOn and not na(fNH)
+hasNL = frozenOn and not na(fNL)
+
+// ── Today's line events on closes: a reclaim and a rejection flip control ──
+if frozenOn
+    if wasBelowPL and close > fPL
+        lastEv := 1
+    if wasAbovePH and close < fPH
+        lastEv := -1
+    wasBelowPL := close < fPL
+    wasAbovePH := close > fPH
+
+// ── Who is in control — plain words, off the last close vs the frozen map ──
+string zoneTxt = "NO MAP YET — the first full day on the chart sets it"
+color  zoneCol = color.silver
+if frozenOn
+    if hasNH and close >= fNH
+        zoneTxt := "BUYERS TOOK THE TOP LINE — price is over all four lines"
+        zoneCol := color.new(#2e7d32, 0)
+    else if close >= fPH
+        if hasNH
+            zoneTxt := "SELLERS IN CONTROL — price is at the top two lines"
+            zoneCol := color.new(#b71c1c, 0)
+        else
+            zoneTxt := "BUYERS BROKE THE PREV HIGH — no higher line to the left"
+            zoneCol := color.new(#2e7d32, 0)
+    else if close > fPL
+        if lastEv == 1
+            zoneTxt := "BUYERS IN CONTROL — price took the prev low back"
+            zoneCol := color.new(#2e7d32, 0)
+        else if lastEv == -1
+            zoneTxt := "SELLERS IN CONTROL — the prev high rejected price"
+            zoneCol := color.new(#b71c1c, 0)
+        else
+            zoneTxt := "NO ONE IN CONTROL — price is inside the last swing range"
+            zoneCol := color.new(#FF9800, 0)
+    else if hasNL and close > fNL
+        zoneTxt := "SELLERS IN CONTROL — the prev low is lost, price is pressing the next low"
+        zoneCol := color.new(#b71c1c, 0)
+    else if hasNL
+        zoneTxt := "SELLERS TOOK THE BOTTOM LINE — price is under all four lines"
+        zoneCol := color.new(#b71c1c, 0)
+    else
+        zoneTxt := "SELLERS BROKE THE PREV LOW — no lower line to the left"
+        zoneCol := color.new(#b71c1c, 0)
+
+// ── Drawing: the frozen lines, from today's first bar (pulled left by extLeft) to the tags ──
+var line  lnNH = na
+var line  lnPH = na
+var line  lnPL = na
+var line  lnNL = na
+var label lbNH = na
+var label lbPH = na
+var label lbPL = na
+var label lbNL = na
+cHi  = color.new(#b71c1c, 0)
+cLo  = color.new(#2e7d32, 0)
+if frozenOn
+    // Left end of every line: pulled back into the candle structure by extLeft bars
+    // (v.4; 0 = today's first bar, the old behaviour). The right-side ray is unchanged.
+    lineStartBar = math.max(0, fStartBar - extLeft)
+    // Fan the tags right when two drawn lines sit close, so words never stack.
+    offNH = tagBars
+    offPH = hasNH and math.abs(fPH - fNH) <= fNH * 0.005 ? offNH + 7 : tagBars
+    offPL = math.abs(fPL - fPH) <= fPH * 0.005 ? offPH + 7 : tagBars
+    offNL = hasNL ? (math.abs(fNL - fPL) <= fPL * 0.005 ? offPL + 7 : tagBars) : tagBars
+    if hasNH
+        if na(lnNH)
+            lnNH := line.new(lineStartBar, fNH, bar_index, fNH, xloc = xloc.bar_index, color = cHi, width = 1, style = line.style_dashed, extend = extend.right)
+        else
+            line.set_xy1(lnNH, lineStartBar, fNH)
+            line.set_xy2(lnNH, bar_index, fNH)
+        if na(lbNH)
+            lbNH := label.new(bar_index + offNH, fNH, "NEXT HIGH " + str.tostring(fNH, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 25), textcolor = color.white, size = size.small, yloc = yloc.price)
+        else
+            label.set_xy(lbNH, bar_index + offNH, fNH)
+            label.set_text(lbNH, "NEXT HIGH " + str.tostring(fNH, format.mintick))
+    if not hasNH and not na(lnNH)
+        line.delete(lnNH)
+        lnNH := na
+        label.delete(lbNH)
+        lbNH := na
+    if na(lnPH)
+        lnPH := line.new(lineStartBar, fPH, bar_index, fPH, xloc = xloc.bar_index, color = cHi, width = 2, extend = extend.right)
+    else
+        line.set_xy1(lnPH, lineStartBar, fPH)
+        line.set_xy2(lnPH, bar_index, fPH)
+    if na(lnPL)
+        lnPL := line.new(lineStartBar, fPL, bar_index, fPL, xloc = xloc.bar_index, color = cLo, width = 2, extend = extend.right)
+    else
+        line.set_xy1(lnPL, lineStartBar, fPL)
+        line.set_xy2(lnPL, bar_index, fPL)
+    if na(lbPH)
+        lbPH := label.new(bar_index + offPH, fPH, "PREV HIGH " + str.tostring(fPH, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 10), textcolor = color.white, size = size.small, yloc = yloc.price)
+    else
+        label.set_xy(lbPH, bar_index + offPH, fPH)
+        label.set_text(lbPH, "PREV HIGH " + str.tostring(fPH, format.mintick))
+    if na(lbPL)
+        lbPL := label.new(bar_index + offPL, fPL, "PREV LOW " + str.tostring(fPL, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cLo, 10), textcolor = color.white, size = size.small, yloc = yloc.price)
+    else
+        label.set_xy(lbPL, bar_index + offPL, fPL)
+        label.set_text(lbPL, "PREV LOW " + str.tostring(fPL, format.mintick))
+    if hasNL
+        if na(lnNL)
+            lnNL := line.new(lineStartBar, fNL, bar_index, fNL, xloc = xloc.bar_index, color = cLo, width = 1, style = line.style_dashed, extend = extend.right)
+        else
+            line.set_xy1(lnNL, lineStartBar, fNL)
+            line.set_xy2(lnNL, bar_index, fNL)
+        if na(lbNL)
+            lbNL := label.new(bar_index + offNL, fNL, "NEXT LOW " + str.tostring(fNL, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cLo, 25), textcolor = color.white, size = size.small, yloc = yloc.price)
+        else
+            label.set_xy(lbNL, bar_index + offNL, fNL)
+            label.set_text(lbNL, "NEXT LOW " + str.tostring(fNL, format.mintick))
+    if not hasNL and not na(lnNL)
+        line.delete(lnNL)
+        lnNL := na
+        label.delete(lbNL)
+        lbNL := na
+
+// ── HUD: whose lines these are, the verdict, and the map in words ──
+var table hud = showHud ? table.new(position.top_right, 2, 3, bgcolor = color.new(#0d1318, 5), frame_color = color.new(color.gray, 60), frame_width = 1, border_color = color.new(color.gray, 85), border_width = 1) : na
+if showHud and barstate.islast
+    table.cell(hud, 0, 0, "Lines", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(hud, 1, 0, frozenOn ? fFrom + "'s lines — drawn for today" : "Not set yet", text_color = color.white, text_size = size.small, text_halign = text.align_right)
+    table.cell(hud, 0, 1, "Control", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(hud, 1, 1, zoneTxt, text_color = zoneCol, text_size = size.small, text_halign = text.align_right)
+    table.cell(hud, 0, 2, "Map", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    mapTxt = frozenOn ? (hasNH ? "Next high " + str.tostring(fNH, format.mintick) : "Next high: none above") + " · Prev high " + str.tostring(fPH, format.mintick) + " · Prev low " + str.tostring(fPL, format.mintick) + " · " + (hasNL ? "Next low " + str.tostring(fNL, format.mintick) : "Next low: none below") : "Waiting for the first day roll"
+    table.cell(hud, 1, 2, mapTxt, text_color = color.white, text_size = size.small, text_halign = text.align_right)
