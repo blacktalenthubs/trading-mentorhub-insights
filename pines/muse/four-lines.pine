@@ -1,5 +1,5 @@
 //@version=5
-// four-lines v2026.12.05.5 — version is in the indicator title too: if the chart legend
+// four-lines v2026.12.05.6 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
 // THE FOUR LINES — who is in control (Victor, 2026-12-05, his words):
@@ -14,6 +14,23 @@
 // The four lines are FROZEN per day: at the day roll (midnight ET, the 24h
 // chart's day) the map locks from the swings known at the prior day's end,
 // draws across the new day only, and trades all day. No intraday updates.
+//
+// v.6 FIX (Victor, 2026-12-05 22:07 CT: "why does the line change when i
+// go to 15mins — those hourly swings should stay lock to hourly so even
+// if i go to lower timeframe to take entry its not change"): v.5 read the
+// pivots off the CHART's own bars, so a 15m chart silently rebuilt the map
+// from 15m swings (his NVDA: 1H map 152.95/152.32/145.11/141.18 vs 15m map
+// 151.08/150.97/149.30/148.31). The swings now ALWAYS come from the
+// 1-hour bars: the last completed 1H bar is fetched with [1] + lookahead_on
+// (the settled pattern from the 4h-candle-close script), the pivot machine
+// steps only when that fetched triple changes — never on a fetched time —
+// and a pivot confirms when its centre bar is the unique high/low of the
+// stepped 1H window, the same rule the alert lane's port uses. The map is
+// identical on any chart at or below 1H; only the control read follows the
+// chart's own closes, which is the point — drop to 15m for the entry, the
+// lines stay the hourly lines. One cost: a swing centred in the last
+// pivR+1 hours of a day confirms after the roll and lands in the next
+// day's map (v.5's window was the last pivR hours on a 1H chart).
 //
 // v.5 FIX (Victor's BTC chart, 2026-12-05): a line that is ABSENT in today's
 // map is now DELETED. v.4 never removed the old drawings, so BTC showed a
@@ -51,11 +68,11 @@
 //       in the bottom band, low lost  → SELLERS IN CONTROL
 //       under the next low            → SELLERS TOOK THE BOTTOM LINE
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("Four Lines — who is in control v2026.12.05.5", shorttitle = "Four Lines v2026.12.05.5", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
+indicator("Four Lines — who is in control v2026.12.05.6", shorttitle = "Four Lines v2026.12.05.6", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
 
 // ── Inputs ──
 grpS = "Swings"
-pivL = input.int(5, "Swing pivot bars left",  minval = 2, group = grpS, tooltip = "Use on a 1-hour chart with 24h data. A swing counts only after this many bars on each side — no repainting.")
+pivL = input.int(5, "Swing pivot bars left",  minval = 2, group = grpS, tooltip = "Swings always come from the 1-hour bars on 24h data, whatever timeframe the chart shows. A swing counts only after this many 1H bars on each side — no repainting.")
 pivR = input.int(5, "Swing pivot bars right", minval = 2, group = grpS)
 grpD = "Display"
 tagBars = input.int(8, "Tag distance (bars)", minval = 2, group = grpD)
@@ -88,12 +105,36 @@ f_pushAlt(tp, pr, br) =>
         array.shift(aP)
         array.shift(aB)
 
-ph = ta.pivothigh(high, pivL, pivR)
-pl = ta.pivotlow(low, pivL, pivR)
-if not na(ph)
-    f_pushAlt(1, ph, bar_index - pivR)
-if not na(pl)
-    f_pushAlt(-1, pl, bar_index - pivR)
+// ── The swings ALWAYS come from the 1-hour bars, whatever the chart shows ──
+// Fetch the last completed 1H bar ([1] + lookahead_on, the settled pattern
+// from 4h-candle-close.pine) and step the pivot machine only when that
+// fetched (high, low, close) triple changes — never on a fetched time
+// (AGENTS.md: same-timeframe fetched times come back na; values are fine).
+[sH, sL, sC] = request.security(syminfo.tickerid, "60", [high[1], low[1], close[1]], lookahead = barmerge.lookahead_on)
+var float[] bH = array.new_float()
+var float[] bL = array.new_float()
+newH1 = not na(sH) and (na(sH[1]) or sH != sH[1] or sL != sL[1] or sC != sC[1])
+if newH1
+    array.push(bH, sH)
+    array.push(bL, sL)
+    if array.size(bH) > pivL + pivR + 1
+        array.shift(bH)
+        array.shift(bL)
+    if array.size(bH) == pivL + pivR + 1
+        cH = array.get(bH, pivL)
+        cL = array.get(bL, pivL)
+        isPH = true
+        isPL = true
+        for i = 0 to pivL + pivR
+            if i != pivL
+                if array.get(bH, i) >= cH
+                    isPH := false
+                if array.get(bL, i) <= cL
+                    isPL := false
+        if isPH
+            f_pushAlt(1, cH, bar_index)
+        if isPL
+            f_pushAlt(-1, cL, bar_index)
 
 // ── The live map: the last leg's two ends + the next swing beyond each ──
 nA = array.size(aT)
