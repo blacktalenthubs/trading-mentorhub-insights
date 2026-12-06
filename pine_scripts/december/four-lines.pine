@@ -1,6 +1,14 @@
 //@version=5
-// four-lines v2026.12.06.4 — version is in the indicator title too: if the chart legend
+// four-lines v2026.12.06.5 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
+// ─────────────────────────────────────────────────────────────────────────────
+// v2026.12.06.5 (Victor, 2026-12-06: "add ability to move hud positions and size
+// and also able to change lines styles"): new inputs — HUD position (9 anchors)
+// + HUD text size (Tiny/Small/Normal/Large) in the Display group; and a "Line
+// style" group with style (Solid/Dashed/Dotted) + width for the prev high/low
+// pair and, separately, the next high/low pair. Styles apply live (set each bar),
+// so changing an input re-styles the drawn lines without reloading. Defaults keep
+// the v.4 look (solid prev width 2, dashed next width 1, HUD top-right small).
 // ─────────────────────────────────────────────────────────────────────────────
 // v2026.12.06.4 (Victor, 2026-12-06, SNDK 1H: "it's not correctly picking some
 // highs and lows ... and I need that line a bit more extended into the candles"):
@@ -109,7 +117,7 @@
 //       in the bottom band, low lost  → SELLERS IN CONTROL
 //       under the next low            → SELLERS TOOK THE BOTTOM LINE
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("Four Lines — who is in control v2026.12.06.4", shorttitle = "Four Lines v2026.12.06.4", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
+indicator("Four Lines — who is in control v2026.12.06.5", shorttitle = "Four Lines v2026.12.06.5", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
 
 // ── Inputs ──
 grpS = "Swings"
@@ -119,6 +127,26 @@ grpD = "Display"
 tagBars = input.int(8, "Tag distance (bars)", minval = 2, group = grpD)
 extLeft = input.int(20, "Extend lines left into the candles (bars)", minval = 0, group = grpD, tooltip = "Pulls each frozen line's LEFT end back into the candle structure. 0 = start at today's first bar (the old behaviour). The right-side ray and the tags are unchanged.")
 showHud = input.bool(true, "Show HUD", group = grpD)
+hudPos  = input.string("Top right", "HUD position", options = ["Top right", "Top left", "Top center", "Middle right", "Middle left", "Middle center", "Bottom right", "Bottom left", "Bottom center"], group = grpD)
+hudSize = input.string("Small", "HUD text size", options = ["Tiny", "Small", "Normal", "Large"], group = grpD)
+
+grpL = "Line style"
+mainStyle = input.string("Solid",  "Prev high / low — line style", options = ["Solid", "Dashed", "Dotted"], group = grpL)
+mainWidth = input.int(2, "Prev high / low — width", minval = 1, maxval = 5, group = grpL)
+nextStyle = input.string("Dashed", "Next high / low — line style", options = ["Solid", "Dashed", "Dotted"], group = grpL)
+nextWidth = input.int(1, "Next high / low — width", minval = 1, maxval = 5, group = grpL)
+
+f_hudPos(p) =>
+    p == "Top left" ? position.top_left : p == "Top center" ? position.top_center : p == "Middle right" ? position.middle_right : p == "Middle left" ? position.middle_left : p == "Middle center" ? position.middle_center : p == "Bottom right" ? position.bottom_right : p == "Bottom left" ? position.bottom_left : p == "Bottom center" ? position.bottom_center : position.top_right
+
+f_hudSize(s) =>
+    s == "Tiny" ? size.tiny : s == "Normal" ? size.normal : s == "Large" ? size.large : size.small
+
+f_lineStyle(s) =>
+    s == "Dashed" ? line.style_dashed : s == "Dotted" ? line.style_dotted : line.style_solid
+
+mSty = f_lineStyle(mainStyle)
+nSty = f_lineStyle(nextStyle)
 
 // ── One alternating pivot record (type +1 high / -1 low, price, bar) ──
 var int[]   aT = array.new_int()
@@ -309,10 +337,12 @@ if frozenOn
     offNL = hasNL ? (math.abs(fNL - fPL) <= fPL * 0.005 ? offPL + 7 : tagBars) : tagBars
     if hasNH
         if na(lnNH)
-            lnNH := line.new(lineStartBar, fNH, bar_index, fNH, xloc = xloc.bar_index, color = cHi, width = 1, style = line.style_dashed, extend = extend.right)
+            lnNH := line.new(lineStartBar, fNH, bar_index, fNH, xloc = xloc.bar_index, color = cHi, width = nextWidth, style = nSty, extend = extend.right)
         else
             line.set_xy1(lnNH, lineStartBar, fNH)
             line.set_xy2(lnNH, bar_index, fNH)
+            line.set_style(lnNH, nSty)
+            line.set_width(lnNH, nextWidth)
         if na(lbNH)
             lbNH := label.new(bar_index + offNH, fNH, "NEXT HIGH " + str.tostring(fNH, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 25), textcolor = color.white, size = size.small, yloc = yloc.price)
         else
@@ -324,15 +354,19 @@ if frozenOn
         label.delete(lbNH)
         lbNH := na
     if na(lnPH)
-        lnPH := line.new(lineStartBar, fPH, bar_index, fPH, xloc = xloc.bar_index, color = cHi, width = 2, extend = extend.right)
+        lnPH := line.new(lineStartBar, fPH, bar_index, fPH, xloc = xloc.bar_index, color = cHi, width = mainWidth, style = mSty, extend = extend.right)
     else
         line.set_xy1(lnPH, lineStartBar, fPH)
         line.set_xy2(lnPH, bar_index, fPH)
+        line.set_style(lnPH, mSty)
+        line.set_width(lnPH, mainWidth)
     if na(lnPL)
-        lnPL := line.new(lineStartBar, fPL, bar_index, fPL, xloc = xloc.bar_index, color = cLo, width = 2, extend = extend.right)
+        lnPL := line.new(lineStartBar, fPL, bar_index, fPL, xloc = xloc.bar_index, color = cLo, width = mainWidth, style = mSty, extend = extend.right)
     else
         line.set_xy1(lnPL, lineStartBar, fPL)
         line.set_xy2(lnPL, bar_index, fPL)
+        line.set_style(lnPL, mSty)
+        line.set_width(lnPL, mainWidth)
     if na(lbPH)
         lbPH := label.new(bar_index + offPH, fPH, "PREV HIGH " + str.tostring(fPH, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 10), textcolor = color.white, size = size.small, yloc = yloc.price)
     else
@@ -345,10 +379,12 @@ if frozenOn
         label.set_text(lbPL, "PREV LOW " + str.tostring(fPL, format.mintick))
     if hasNL
         if na(lnNL)
-            lnNL := line.new(lineStartBar, fNL, bar_index, fNL, xloc = xloc.bar_index, color = cLo, width = 1, style = line.style_dashed, extend = extend.right)
+            lnNL := line.new(lineStartBar, fNL, bar_index, fNL, xloc = xloc.bar_index, color = cLo, width = nextWidth, style = nSty, extend = extend.right)
         else
             line.set_xy1(lnNL, lineStartBar, fNL)
             line.set_xy2(lnNL, bar_index, fNL)
+            line.set_style(lnNL, nSty)
+            line.set_width(lnNL, nextWidth)
         if na(lbNL)
             lbNL := label.new(bar_index + offNL, fNL, "NEXT LOW " + str.tostring(fNL, format.mintick), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cLo, 25), textcolor = color.white, size = size.small, yloc = yloc.price)
         else
@@ -363,10 +399,12 @@ if frozenOn
 // ── HUD: whose lines these are, the verdict, and the map in words ──
 var table hud = showHud ? table.new(position.top_right, 2, 3, bgcolor = color.new(#0d1318, 5), frame_color = color.new(color.gray, 60), frame_width = 1, border_color = color.new(color.gray, 85), border_width = 1) : na
 if showHud and barstate.islast
-    table.cell(hud, 0, 0, "Lines", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
-    table.cell(hud, 1, 0, frozenOn ? fFrom + "'s lines — drawn for today" : "Not set yet", text_color = color.white, text_size = size.small, text_halign = text.align_right)
-    table.cell(hud, 0, 1, "Control", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
-    table.cell(hud, 1, 1, zoneTxt, text_color = zoneCol, text_size = size.small, text_halign = text.align_right)
-    table.cell(hud, 0, 2, "Map", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.set_position(hud, f_hudPos(hudPos))
+    hSize = f_hudSize(hudSize)
+    table.cell(hud, 0, 0, "Lines", text_color = color.silver, text_size = hSize, text_halign = text.align_left)
+    table.cell(hud, 1, 0, frozenOn ? fFrom + "'s lines — drawn for today" : "Not set yet", text_color = color.white, text_size = hSize, text_halign = text.align_right)
+    table.cell(hud, 0, 1, "Control", text_color = color.silver, text_size = hSize, text_halign = text.align_left)
+    table.cell(hud, 1, 1, zoneTxt, text_color = zoneCol, text_size = hSize, text_halign = text.align_right)
+    table.cell(hud, 0, 2, "Map", text_color = color.silver, text_size = hSize, text_halign = text.align_left)
     mapTxt = frozenOn ? (hasNH ? "Next high " + str.tostring(fNH, format.mintick) : "Next high: none above") + " · Prev high " + str.tostring(fPH, format.mintick) + " · Prev low " + str.tostring(fPL, format.mintick) + " · " + (hasNL ? "Next low " + str.tostring(fNL, format.mintick) : "Next low: none below") : "Waiting for the first day roll"
-    table.cell(hud, 1, 2, mapTxt, text_color = color.white, text_size = size.small, text_halign = text.align_right)
+    table.cell(hud, 1, 2, mapTxt, text_color = color.white, text_size = hSize, text_halign = text.align_right)
