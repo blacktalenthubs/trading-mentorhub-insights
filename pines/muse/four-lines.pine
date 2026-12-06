@@ -1,5 +1,5 @@
 //@version=5
-// four-lines v2026.12.06.12 — version is in the indicator title too: if the chart legend
+// four-lines v2026.12.06.13 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
 // THE FOUR LINES — who is in control (Victor, 2026-12-05, his words):
@@ -15,13 +15,23 @@
 // chart's day) the map locks from the swings known at the prior day's end,
 // draws across the new day only, and trades all day. No intraday updates.
 //
-// v2026.12.06.12 — TAG FORMAT (Victor, 2026-12-06: "why do
+// v2026.12.06.13 — CONFLUENCE FORMAT ALIGNED TO THE HOUSE
+// (Victor, 2026-12-06: "maintain consistency with lines set
+// across pines — we have been doing confluence in most
+// pines"). The format is now prior-week-levels-5w's, copied
+// not reinvented: guest names joined with " + ", a " ·×N"
+// member count on the tag (the swing level counts first),
+// confluent lines drawn +2 thicker, and the band declared
+// as an input the same way (input.float / 100). v.12's "+"
+// joins stay; the "· =" invention is gone.
+//
+// v2026.12.06.13 — TAG FORMAT (Victor, 2026-12-06: "why do
 // you put =? Just add pwh + …"): the confluence marks drop
 // the "· =" — a tag now reads "PREV LOW 729.61 + PWH", and
 // stacked marks join with + ("NEXT LOW 729.20 + PWH + PWC",
 // "PREV LOW 705.63 + 21 SMA"). Nothing else changed.
 //
-// v2026.12.06.12 — SMA CONFLUENCE on the tags (Victor,
+// v2026.12.06.13 — SMA CONFLUENCE on the tags (Victor,
 // 2026-12-06): the confluence marks now include the daily
 // 8/21/50/200 SMAs, same 0.15% band, completed daily values
 // so the marks never move intraday. A swing level sitting
@@ -29,12 +39,12 @@
 // like any other confluence — how important the level is,
 // at a glance. Levels and maps are unchanged.
 //
-// v2026.12.06.12 — COMPILE FIX ONLY: v.9's rewrite dropped the
+// v2026.12.06.13 — COMPILE FIX ONLY: v.9's rewrite dropped the
 // lastP declaration that the legBar lines below still use
 // ("Undeclared identifier 'lastP'", Victor, 2026-12-06). The
 // declaration is restored; the ladder rule is unchanged.
 //
-// v2026.12.06.12 — VICTOR'S LADDER RULE, ON TRIAL (his SPY/QQQ
+// v2026.12.06.13 — VICTOR'S LADDER RULE, ON TRIAL (his SPY/QQQ
 // charts, 2026-12-06: "lets try it and if it reflects what i
 // want i will know"): the completion is now ASYMMETRIC. A
 // fresh high in a run still promotes to prev high at once;
@@ -46,12 +56,12 @@
 // slot — same shelf), QQQ prev low 657.35, next low 651.61.
 // The alert lane's port carries the identical rule.
 //
-// v2026.12.06.12 — COMPILE FIX ONLY: f_conf and the day/week
+// v2026.12.06.13 — COMPILE FIX ONLY: f_conf and the day/week
 // fetches move above the drawing section (Pine declares before
 // use; v.7's tag confluence called f_conf before its definition
 // and failed to compile). No behaviour change.
 //
-// // v2026.12.06.12 — LINES RUN LEFT, STYLE INPUTS, HUD CUT TO THE
+// // v2026.12.06.13 — LINES RUN LEFT, STYLE INPUTS, HUD CUT TO THE
 // VERDICT (Victor, 2026-12-06, on the BUG chart: "we got
 // better"). The lines now extend LEFT across the whole chart
 // (extend.left, the 4h Pine's way) while still ending at their
@@ -64,7 +74,7 @@
 // BUYERS IN CONTROL / SELLERS IN CONTROL / NO ONE IN CONTROL,
 // nothing else — and the 4H trend.
 //
-// // v2026.12.06.12 — TAGS TERMINATE THE LINES, HUD MARKS ONLY,
+// // v2026.12.06.13 — TAGS TERMINATE THE LINES, HUD MARKS ONLY,
 // NEXT SESSION'S MAP AFTER THE CLOSE (Victor, 2026-12-06, on the
 // .5 screenshot). Three corrections: (1) "the tags terminate the
 // lines to the right, not tags in the middle of the lines" — the
@@ -82,7 +92,7 @@
 // next session". Live sessions keep the frozen map untouched,
 // and the next open roll freezes that same leg for trading.
 //
-// // v2026.12.06.12 — HUD GOES VERTICAL + CONFLUENCE + 4H TREND
+// // v2026.12.06.13 — HUD GOES VERTICAL + CONFLUENCE + 4H TREND
 // (Victor, 2026-12-06): the old single-line Map row is gone; each
 // line now gets its own HUD row so the panel reads top-to-bottom
 // at a glance. Added: (1) confluence — a line within 0.15% of the
@@ -97,7 +107,7 @@
 // candles to the right edge on every timeframe, 5m included —
 // verified on a 5-minute chart in this build's check.
 //
-// // v2026.12.06.12 — THE FREEZE COMPLETES THE FORMING LEG (Victor,
+// // v2026.12.06.13 — THE FREEZE COMPLETES THE FORMING LEG (Victor,
 // 2026-12-06, on SNDK: "your previous fix isn't still picking the
 // Thursday hourly swing high correctly... weird we pick the hourly
 // swing low correctly"). Root cause, proven on the record: a pivot
@@ -119,7 +129,7 @@
 // unchanged, and every changed map moved only outward at a
 // day-end tail.
 //
-// // v2026.12.06.12: the .2 rays still stopped at their tags in the live
+// // v2026.12.06.13: the .2 rays still stopped at their tags in the live
 // check. A three-line mechanism test on Victor's own chart (RAY TEST,
 // 2026-12-06) isolated why: a ray whose second point sits IN THE
 // FUTURE (bar_index + tag offset, as .1/.2 drew) renders only up to
@@ -129,7 +139,7 @@
 // last bar and ray from there; the tags keep their fan offsets, so
 // each tag sits ON its line's ray, past the last candle.
 //
-// // v2026.12.06.12 rays: the first .1 build's finite +40-bar extension
+// // v2026.12.06.13 rays: the first .1 build's finite +40-bar extension
 // did NOT show in TradingView — verified live 2026-12-06: it compiled
 // clean and the legend showed the 40 input, but the lines still
 // stopped at their tags, clipped at the chart's right margin. The
@@ -198,7 +208,7 @@
 //       in the bottom band, low lost  → SELLERS IN CONTROL
 //       under the next low            → SELLERS TOOK THE BOTTOM LINE
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("Four Lines — who is in control v2026.12.06.12", shorttitle = "Four Lines v2026.12.06.12", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
+indicator("Four Lines — who is in control v2026.12.06.13", shorttitle = "Four Lines v2026.12.06.13", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
 
 // ── Inputs ──
 grpS = "Swings"
@@ -251,7 +261,7 @@ f_pushAlt(tp, pr, br) =>
 var float[] bH = array.new_float()
 var float[] bL = array.new_float()
 // The forming leg's extremes since the last confirmed pivot's centre —
-// what the freeze completes the leg with (v2026.12.06.12, see the header).
+// what the freeze completes the leg with (v2026.12.06.13, see the header).
 var float tailHi = na
 var float tailLo = na
 newH1 = not na(sH) and (na(sH[1]) or sH != sH[1] or sL != sL[1] or sC != sC[1])
@@ -469,8 +479,11 @@ if frozenOn
 // "say the swing level is 200sma we just add that context to
 // the line — useful to help determine how important it is").
 [s8, s21, s50, s200] = request.security(syminfo.tickerid, "D", [ta.sma(close, 8)[1], ta.sma(close, 21)[1], ta.sma(close, 50)[1], ta.sma(close, 200)[1]], lookahead = barmerge.lookahead_on)
+// The confluence band, declared the way the sibling Pines
+// declare it (prior-week-levels: input.float(...) / 100.0).
+confBand = input.float(0.15, "Confluence — levels within (%) join a level's tag", minval = 0.0, maxval = 2.0, step = 0.05, group = grpD) / 100.0
 f_band(p, x) =>
-    not na(x) and math.abs(p - x) <= p * 0.0015
+    not na(x) and math.abs(p - x) <= p * confBand
 f_conf(p) =>
     s = ""
     if f_band(p, dH)
@@ -492,9 +505,42 @@ f_conf(p) =>
     if f_band(p, s200)
         s := s + " + 200 SMA"
     s
+f_confN(p) =>
+    n = 0
+    if f_band(p, dH)
+        n += 1
+    if f_band(p, dL)
+        n += 1
+    if f_band(p, wH)
+        n += 1
+    if f_band(p, wL)
+        n += 1
+    if f_band(p, wC)
+        n += 1
+    if f_band(p, s8)
+        n += 1
+    if f_band(p, s21)
+        n += 1
+    if f_band(p, s50)
+        n += 1
+    if f_band(p, s200)
+        n += 1
+    n
+// The full tag suffix, in the prior-week-levels format: the
+// guest names joined with +, then the member count " ·×N"
+// (the swing level itself counts as the first member).
+f_tag(p) =>
+    n = f_confN(p)
+    f_conf(p) + (n > 0 ? "  ·×" + str.tostring(n + 1) : "")
 
 
 // ── Drawing: the frozen lines, from today's first bar to the tags ──
+// A confluent line draws thicker (+2, capped at 4) — the
+// prior-week-levels / 4h-candle-close convention.
+wNH = math.min(nextWidth + (f_confN(dNH) > 0 ? 2 : 0), 4)
+wPH = math.min(prevWidth + (f_confN(dPH) > 0 ? 2 : 0), 4)
+wPL = math.min(prevWidth + (f_confN(dPL) > 0 ? 2 : 0), 4)
+wNL = math.min(nextWidth + (f_confN(dNL) > 0 ? 2 : 0), 4)
 var line  lnNH = na
 var line  lnPH = na
 var line  lnPL = na
@@ -513,51 +559,51 @@ if frozenOn
     offNL = dHasNL ? (math.abs(dNL - dPL) <= dPL * 0.005 ? offPL + 7 : tagBars) : tagBars
     if dHasNH
         if na(lnNH)
-            lnNH := line.new(dStart, dNH, bar_index + offNH, dNH, xloc = xloc.bar_index, color = cHi, width = nextWidth, style = f_lstyle(nextStyle), extend = extend.left)
+            lnNH := line.new(dStart, dNH, bar_index + offNH, dNH, xloc = xloc.bar_index, color = cHi, width = wNH, style = f_lstyle(nextStyle), extend = extend.left)
         else
             line.set_xy1(lnNH, dStart, dNH)
             line.set_xy2(lnNH, bar_index + offNH, dNH)
         if na(lbNH)
-            lbNH := label.new(bar_index + offNH, dNH, "NEXT HIGH " + str.tostring(dNH, format.mintick) + f_conf(dNH), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 25), textcolor = color.white, size = f_tsize(tagSize), yloc = yloc.price)
+            lbNH := label.new(bar_index + offNH, dNH, "NEXT HIGH " + str.tostring(dNH, format.mintick) + f_tag(dNH), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 25), textcolor = color.white, size = f_tsize(tagSize), yloc = yloc.price)
         else
             label.set_xy(lbNH, bar_index + offNH, dNH)
-            label.set_text(lbNH, "NEXT HIGH " + str.tostring(dNH, format.mintick) + f_conf(dNH))
+            label.set_text(lbNH, "NEXT HIGH " + str.tostring(dNH, format.mintick) + f_tag(dNH))
     if not dHasNH and not na(lnNH)
         line.delete(lnNH)
         lnNH := na
         label.delete(lbNH)
         lbNH := na
     if na(lnPH)
-        lnPH := line.new(dStart, dPH, bar_index + offPH, dPH, xloc = xloc.bar_index, color = cHi, width = prevWidth, style = f_lstyle(prevStyle), extend = extend.left)
+        lnPH := line.new(dStart, dPH, bar_index + offPH, dPH, xloc = xloc.bar_index, color = cHi, width = wPH, style = f_lstyle(prevStyle), extend = extend.left)
     else
         line.set_xy1(lnPH, dStart, dPH)
         line.set_xy2(lnPH, bar_index + offPH, dPH)
     if na(lnPL)
-        lnPL := line.new(dStart, dPL, bar_index + offPL, dPL, xloc = xloc.bar_index, color = cLo, width = prevWidth, style = f_lstyle(prevStyle), extend = extend.left)
+        lnPL := line.new(dStart, dPL, bar_index + offPL, dPL, xloc = xloc.bar_index, color = cLo, width = wPL, style = f_lstyle(prevStyle), extend = extend.left)
     else
         line.set_xy1(lnPL, dStart, dPL)
         line.set_xy2(lnPL, bar_index + offPL, dPL)
     if na(lbPH)
-        lbPH := label.new(bar_index + offPH, dPH, "PREV HIGH " + str.tostring(dPH, format.mintick) + f_conf(dPH), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 10), textcolor = color.white, size = f_tsize(tagSize), yloc = yloc.price)
+        lbPH := label.new(bar_index + offPH, dPH, "PREV HIGH " + str.tostring(dPH, format.mintick) + f_tag(dPH), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 10), textcolor = color.white, size = f_tsize(tagSize), yloc = yloc.price)
     else
         label.set_xy(lbPH, bar_index + offPH, dPH)
-        label.set_text(lbPH, "PREV HIGH " + str.tostring(dPH, format.mintick) + f_conf(dPH))
+        label.set_text(lbPH, "PREV HIGH " + str.tostring(dPH, format.mintick) + f_tag(dPH))
     if na(lbPL)
-        lbPL := label.new(bar_index + offPL, dPL, "PREV LOW " + str.tostring(dPL, format.mintick) + f_conf(dPL), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cLo, 10), textcolor = color.white, size = f_tsize(tagSize), yloc = yloc.price)
+        lbPL := label.new(bar_index + offPL, dPL, "PREV LOW " + str.tostring(dPL, format.mintick) + f_tag(dPL), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cLo, 10), textcolor = color.white, size = f_tsize(tagSize), yloc = yloc.price)
     else
         label.set_xy(lbPL, bar_index + offPL, dPL)
-        label.set_text(lbPL, "PREV LOW " + str.tostring(dPL, format.mintick) + f_conf(dPL))
+        label.set_text(lbPL, "PREV LOW " + str.tostring(dPL, format.mintick) + f_tag(dPL))
     if dHasNL
         if na(lnNL)
-            lnNL := line.new(dStart, dNL, bar_index + offNL, dNL, xloc = xloc.bar_index, color = cLo, width = nextWidth, style = f_lstyle(nextStyle), extend = extend.left)
+            lnNL := line.new(dStart, dNL, bar_index + offNL, dNL, xloc = xloc.bar_index, color = cLo, width = wNL, style = f_lstyle(nextStyle), extend = extend.left)
         else
             line.set_xy1(lnNL, dStart, dNL)
             line.set_xy2(lnNL, bar_index + offNL, dNL)
         if na(lbNL)
-            lbNL := label.new(bar_index + offNL, dNL, "NEXT LOW " + str.tostring(dNL, format.mintick) + f_conf(dNL), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cLo, 25), textcolor = color.white, size = f_tsize(tagSize), yloc = yloc.price)
+            lbNL := label.new(bar_index + offNL, dNL, "NEXT LOW " + str.tostring(dNL, format.mintick) + f_tag(dNL), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cLo, 25), textcolor = color.white, size = f_tsize(tagSize), yloc = yloc.price)
         else
             label.set_xy(lbNL, bar_index + offNL, dNL)
-            label.set_text(lbNL, "NEXT LOW " + str.tostring(dNL, format.mintick) + f_conf(dNL))
+            label.set_text(lbNL, "NEXT LOW " + str.tostring(dNL, format.mintick) + f_tag(dNL))
     if not dHasNL and not na(lnNL)
         line.delete(lnNL)
         lnNL := na
