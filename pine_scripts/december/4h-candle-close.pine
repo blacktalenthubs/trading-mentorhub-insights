@@ -1,4 +1,17 @@
 //@version=6
+// 4h-candle-close v2026.12.06.8 — KEEP THE CURRENT OVERNIGHT'S
+//   SWEEPS, DROP ONLY PRIOR SESSIONS' (Victor, 2026-12-06: v.7
+//   cleared sweeps at every session open, so the live Asia sweeps
+//   of the NY lines were wiped at the Asia→London boundary (03:00
+//   ET) — by 08:55 the chart showed none, even though that overnight
+//   was still being traded). The real separator between "this
+//   overnight" and "Friday's" is the WEEKEND GAP (on weekdays the
+//   NY freeze / London roll already scope one overnight). So v.8
+//   drops per-session clearing: sweeps now clear at the NY freeze /
+//   London roll and after any multi-hour gap in the bars (weekend /
+//   overnight pause) only. The whole current overnight stretch —
+//   Asia through London, until the pre-RTH roll — keeps its sweeps.
+//   Gap size is an input (default 6h; dense 15m bars never trip it).
 // 4h-candle-close v2026.12.06.7 — SWEEPS SCOPED TO THE CURRENT
 //   SESSION (Victor, 2026-12-06, Sunday night on SPY: "we should
 //   see sweeps from the current trading session only — the sweep
@@ -331,10 +344,8 @@ showShortTags = input.bool(true, "Show SHORT tags", group = gS, tooltip = "Draw 
 
 gW = "Sweeps — the current candle vs the prior session's lines"
 showSweeps = input.bool(true, "Mark 15m sweeps of the governing session's lines", group = gW, tooltip = "The current session trading the prior session's levels: while the NY set governs (overnight / Asia), sweeps are read against NY-H, NY-L, NY-C and the prior NY-H / NY-L; while the London set governs (the RTH day), against PRE-H, PRE-L, PRE-C and the prior PRE-H / PRE-L. A sweep is a completed 15-minute candle whose CLOSE crosses a line: closes ABOVE a line it was at/below = ▲ sweep above the candle; closes BELOW a line it was at/above = ▼ sweep below it. Every crossing is marked (cross back and across again = two arrows).")
-swSessionScope = input.bool(true, "Only the current session's sweeps (reset each session open + after any gap)", group = gW, tooltip = "ON = the sweep marks clear at the start of each session (Asia / London / NY below) AND after any multi-hour gap (the weekend, an overnight halt), so on a Sunday night you see only the Asia session's sweeps of the Friday NY lines — never Friday's own. OFF = sweeps clear only at the NY freeze / London roll (the whole overnight stretch's sweeps show).")
-swAsia = input.session("1800-0300", "  Asia session (ET)", group = gW)
-swLon  = input.session("0300-0930", "  London session (ET)", group = gW)
-swNy   = input.session("0930-1600", "  NY session (ET)", group = gW)
+swClearGap = input.bool(true, "Drop prior sessions' sweeps (clear across the weekend / multi-hour gaps)", group = gW, tooltip = "ON = the sweep marks also clear after a multi-hour gap in the bars — the weekend, an overnight pause — so Friday's sweeps don't ride into the Sunday-night chart. The WHOLE current overnight stretch (Asia through London, until the pre-RTH roll) keeps its sweeps. OFF = sweeps clear only at the NY freeze / London roll, which over a weekend leaves Friday's sweeps on the chart.")
+swGapHrs = input.float(6.0, "  …gap size that starts a new stretch (hours)", minval = 1.0, group = gW, tooltip = "A gap of this many hours or more between consecutive bars marks a new session stretch and clears the old sweeps. The weekend (~46h) and real overnight pauses trip it; dense 15m overnight bars never do. Raise it if a normal overnight pause is wiping the current stretch's sweeps.")
 
 // ── Detect the 4H roll ──────────────────────────────────────────────
 // time(tf, session, tz) returns the OPEN time of the tf-bar the current chart
@@ -718,22 +729,15 @@ if showSig and newTen and not na(c10) and not na(c10p) and not na(h10) and not n
 // ticker, like the 10m signal bars (c15p = the 15m close two bars back).
 [c15, h15, l15, c15p, tc15] = request.security(extTkr, "15", [close[1], high[1], low[1], close[2], time_close[1]], lookahead = barmerge.lookahead_on)
 bool new15 = not na(tc15) and ta.change(tc15) != 0
-// Current session (Asia / London / NY) by the chart clock in ET — sweeps are
-// scoped to it: they clear when the session changes AND after any multi-hour gap
-// (the weekend, a halt), so a Sunday-night chart shows only the Asia session's
-// sweeps of the Friday NY lines, never Friday's own. swSessPrev is held across a
-// no-session gap (16:00–18:00 ET) so re-entry into a session still flags a change.
-bool inNyS   = not na(time(timeframe.period, swNy,   rthTz))
-bool inAsiaS = not na(time(timeframe.period, swAsia, rthTz))
-bool inLonS  = not na(time(timeframe.period, swLon,  rthTz))
-int swSessNow = inNyS ? 1 : inAsiaS ? 2 : inLonS ? 3 : 0
-var int swSessPrev = 0
-bool swSessChanged = swSessionScope and swSessNow != 0 and swSessNow != swSessPrev
-if swSessNow != 0
-    swSessPrev := swSessNow
-bool swBigGap = swSessionScope and bar_index > 0 and (time - time[1]) > 7200000   // >2h since the last bar = a new session block (weekend / halt)
+// A multi-hour GAP in the bars (the weekend, an overnight pause) starts a new
+// session stretch: Friday's sweeps drop when Sunday's bars begin, while the whole
+// current overnight stretch (Asia through London, until the pre-RTH roll) keeps
+// its sweeps. Dense 15m overnight bars never trip it — only a real gap does.
+// (v.8 removed per-session clearing: it wiped the live Asia sweeps at the
+// Asia→London boundary (03:00 ET) while that overnight was still being traded.)
+bool swBigGap = swClearGap and bar_index > 0 and (time - time[1]) > swGapHrs * 3600000.0
 var label[] swQ = array.new_label()
-if newPre or nyFreeze or swSessChanged or swBigGap
+if newPre or nyFreeze or swBigGap
     // a new session / stretch starts — the old one's sweep marks come
     // off the chart; only the session being traded right now carries
     // sweeps, never Friday's or an earlier overnight's
