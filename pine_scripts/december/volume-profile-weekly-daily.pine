@@ -92,9 +92,33 @@ ma4Len = input.int(200, "len",   inline = "ma4", minval = 1, group = gMA)
 ma4Col = input.color(#AB47BC, "", inline = "ma4", group = gMA)
 ma4W   = input.int(2, "w",        inline = "ma4", minval = 1, maxval = 6, group = gMA)
 
+// ── Session levels + daily-bias HUD ──────────────────────────────────────────
+// Flat ORB / PDH-PDL / PWH-PWL / PMH-PML lines (RTH, timeframe-independent), plus a HUD
+// that reads the day's direction off the OPEN: nearest wall above = resistance, nearest
+// below = support — ranked across EVERY level this script draws (VP nodes, SMAs, sessions).
+gH = "Session levels + HUD"
+rthSess  = input.session("0930-1600", "NY RTH session (anchors 9:30 open)", group = gH)
+rthTz    = input.string("America/New_York", "Session timezone", group = gH)
+showORlv = input.bool(true, "ORH / ORL", inline = "s1", group = gH)
+showPDlv = input.bool(true, "PDH / PDL", inline = "s1", group = gH)
+showPWlv = input.bool(true, "PWH / PWL", inline = "s2", group = gH)
+showPMlv = input.bool(true, "PMH / PML", inline = "s2", group = gH)
+orMin    = input.int(15, "ORB minutes", minval = 5, step = 5, group = gH)
+orBaseTf = input.timeframe("15", "ORB base TF (lock)", group = gH)
+cSess    = input.color(#90A4AE, "Session-level color", group = gH)
+showHUD  = input.bool(true, "Show daily-bias HUD", group = gH)
+hudNear  = input.float(0.15, "Open 'at' a wall within (%)", minval = 0, step = 0.01, group = gH)
+hudPos   = input.string("top_left", "HUD position", options = ["top_left", "top_right", "bottom_left", "bottom_right"], group = gH)
+
 // ── Helpers ──────────────────────────────────────────────────────────────────
 f_lblSize(string s) => s == "tiny" ? size.tiny : s == "small" ? size.small : s == "large" ? size.large : size.normal
 f_lnStyle(string s) => s == "dashed" ? line.style_dashed : s == "dotted" ? line.style_dotted : line.style_solid
+f_pos(string s) => s == "top_right" ? position.top_right : s == "bottom_left" ? position.bottom_left : s == "bottom_right" ? position.bottom_right : position.top_left
+
+// HUD pool — every level drawn via f_level pushes its price + name here so the HUD can
+// rank the nearest wall to the open across VP nodes, SMAs and session levels alike.
+var float[]  hudP = array.new_float()
+var string[] hudN = array.new_string()
 
 // SMA values (computed every bar; drawn FLAT at the current value on the last bar).
 // When locked to Daily/Weekly, pull the SMA from that higher timeframe via request.security
@@ -104,6 +128,45 @@ sma1 = maTF == "Chart" ? ta.sma(maSrc, ma1Len) : request.security(syminfo.ticker
 sma2 = maTF == "Chart" ? ta.sma(maSrc, ma2Len) : request.security(syminfo.tickerid, _maTF, ta.sma(maSrc, ma2Len), lookahead = barmerge.lookahead_off)
 sma3 = maTF == "Chart" ? ta.sma(maSrc, ma3Len) : request.security(syminfo.tickerid, _maTF, ta.sma(maSrc, ma3Len), lookahead = barmerge.lookahead_off)
 sma4 = maTF == "Chart" ? ta.sma(maSrc, ma4Len) : request.security(syminfo.tickerid, _maTF, ta.sma(maSrc, ma4Len), lookahead = barmerge.lookahead_off)
+
+// ── Session levels (ORB RTH-locked; PDH/PDL/PWH/PWL/PMH/PML from the regular session) ──
+_orBaseMin = timeframe.in_seconds(orBaseTf) / 60.0
+f_or() =>
+    var float _h = na
+    var float _l = na
+    var int   _sb = 0
+    _inR  = not na(time(orBaseTf, rthSess, rthTz))
+    _newR = _inR and not _inR[1]
+    _bars = math.max(1, math.round(orMin / _orBaseMin))
+    if _newR
+        _h := high
+        _l := low
+        _sb := 0
+    else if _inR and _sb < _bars - 1
+        _sb := _sb + 1
+        _h := math.max(_h, high)
+        _l := math.min(_l, low)
+    [_h, _l]
+[orh, orl] = request.security(syminfo.tickerid, orBaseTf, f_or(), lookahead = barmerge.lookahead_on)
+
+rthTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
+[pdh, pdl] = request.security(rthTkr, "D", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+[pwh, pwl] = request.security(rthTkr, "W", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+[pmh, pml] = request.security(rthTkr, "M", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+
+// Today's RTH open / hi / lo (for the HUD direction read)
+_inRc  = not na(time(timeframe.period, rthSess, rthTz))
+_newRc = _inRc and not _inRc[1]
+var float todayOpen = na
+var float todayHi = na
+var float todayLo = na
+if _newRc
+    todayOpen := open
+    todayHi := high
+    todayLo := low
+else if _inRc
+    todayHi := math.max(todayHi, high)
+    todayLo := math.min(todayLo, low)
 
 // Build a volume profile from fine sub-bars (h/l/v). Pure: no globals, all via params.
 // Returns [pocPrice, vah, val, hvnPrices[], lvnPrices[]]. Prices na / arrays empty when not enough data.
@@ -198,6 +261,8 @@ f_profile(h, l, v, cols, vaP, hvP, lvP) =>
 f_level(ln, lb, xl, xr, price, txt, c, w, sty, tsz, tag) =>
     if not na(price)
         array.push(ln, line.new(xl, price, xr, price, color = c, width = w, style = f_lnStyle(sty)))
+        array.push(hudP, price)   // feed the HUD pool
+        array.push(hudN, txt)
         if tag
             array.push(lb, label.new(xr, price, txt + " " + str.tostring(price, format.mintick), style = label.style_label_left, color = c, textcolor = color.white, size = f_lblSize(tsz)))
 
@@ -329,6 +394,8 @@ var float wPocLvl = na
 var float wVahLvl = na
 var float wValLvl = na
 
+var table hudTbl = table.new(f_pos(hudPos), 2, 5, border_width = 1, frame_width = 1, frame_color = color.new(color.gray, 50))
+
 if barstate.islast
     if array.size(vpLn) > 0
         for _i = 0 to array.size(vpLn) - 1
@@ -338,6 +405,8 @@ if barstate.islast
             label.delete(array.get(vpLb, _i))
     array.clear(vpLn)
     array.clear(vpLb)
+    array.clear(hudP)
+    array.clear(hudN)
 
     _xL = math.max(bar_index - lineLen, bar_index - 9000)
     _xR  = bar_index + rightPad
@@ -401,6 +470,76 @@ if barstate.islast
         f_level(vpLn, vpLb, _xL, _xR, sma3, maPfx + "SMA " + str.tostring(ma3Len), ma3Col, ma3W, maStyle, tagSize, showTags)
     if ma4On
         f_level(vpLn, vpLb, _xL, _xR, sma4, maPfx + "SMA " + str.tostring(ma4Len), ma4Col, ma4W, maStyle, tagSize, showTags)
+
+    // Session levels (ORB / PD / PW / PM) — flat lines; also feed the HUD pool.
+    if showORlv
+        f_level(vpLn, vpLb, _xL, _xR,  orh, "ORH", cSess, 1, "solid", tagSize, showTags)
+        f_level(vpLn, vpLb, _xL, _xR,  orl, "ORL", cSess, 1, "solid", tagSize, showTags)
+    if showPDlv
+        f_level(vpLn, vpLb, _xL, _xR,  pdh, "PDH", cSess, 1, "solid", tagSize, showTags)
+        f_level(vpLn, vpLb, _xL, _xR,  pdl, "PDL", cSess, 1, "solid", tagSize, showTags)
+    if showPWlv
+        f_level(vpLn, vpLb, _xL, _xRW, pwh, "PWH", cSess, 1, "solid", tagSize, showTags)
+        f_level(vpLn, vpLb, _xL, _xRW, pwl, "PWL", cSess, 1, "solid", tagSize, showTags)
+    if showPMlv
+        f_level(vpLn, vpLb, _xL, _xRW, pmh, "PMH", cSess, 1, "solid", tagSize, showTags)
+        f_level(vpLn, vpLb, _xL, _xRW, pml, "PML", cSess, 1, "solid", tagSize, showTags)
+
+    // ── Daily-bias HUD: nearest wall to the OPEN across VP + SMA + session levels ──
+    if showHUD and not na(todayOpen) and array.size(hudP) > 0
+        float resP = na
+        string resN = ""
+        float supP = na
+        string supN = ""
+        for _i = 0 to array.size(hudP) - 1
+            _p = array.get(hudP, _i)
+            if _p > todayOpen
+                if na(resP) or _p < resP
+                    resP := _p
+                    resN := array.get(hudN, _i)
+            else if _p < todayOpen
+                if na(supP) or _p > supP
+                    supP := _p
+                    supN := array.get(hudN, _i)
+        float dUp = not na(resP) ? (resP - todayOpen) / todayOpen * 100.0 : na
+        float dDn = not na(supP) ? (todayOpen - supP) / todayOpen * 100.0 : na
+
+        string bias = "Mid-range — let it pick a side"
+        color  bCol = color.new(color.gray, 0)
+        bool tappedRes = not na(resP) and not na(todayHi) and todayHi >= resP
+        bool tappedSup = not na(supP) and not na(todayLo) and todayLo <= supP
+        if not na(dUp) and dUp <= hudNear
+            bias := "Opened INTO resistance (" + resN + ") — rejection risk; long only on reclaim"
+            bCol := color.new(color.red, 0)
+        else if not na(dDn) and dDn <= hudNear
+            bias := "Opened ON support (" + supN + ") — dip-buy if it holds"
+            bCol := color.new(color.green, 0)
+        else if tappedRes and close < todayOpen
+            bias := "Rejected at " + resN + " — sellers control below it"
+            bCol := color.new(color.red, 15)
+        else if tappedSup and close > todayOpen
+            bias := "Held " + supN + " — buyers control above it"
+            bCol := color.new(color.green, 15)
+        else if not na(dUp) and not na(dDn) and dDn > dUp * 1.5
+            bias := "Sitting high — nearer resistance; bias down toward " + supN
+            bCol := color.new(color.red, 25)
+        else if not na(dUp) and not na(dDn) and dUp > dDn * 1.5
+            bias := "Sitting low — room up; bias up toward " + resN
+            bCol := color.new(color.green, 25)
+
+        string resTxt = na(resP) ? "—" : resN + " " + str.tostring(resP, format.mintick) + "  (+" + str.tostring(dUp, "0.00") + "%)"
+        string supTxt = na(supP) ? "—" : supN + " " + str.tostring(supP, format.mintick) + "  (−" + str.tostring(dDn, "0.00") + "%)"
+
+        table.cell(hudTbl, 0, 0, "TODAY", text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
+        table.cell(hudTbl, 1, 0, "open " + str.tostring(todayOpen, format.mintick), text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
+        table.cell(hudTbl, 0, 1, "Resistance", text_color = color.white, bgcolor = color.new(color.red, 20), text_size = size.small)
+        table.cell(hudTbl, 1, 1, resTxt, text_color = color.white, bgcolor = color.new(color.red, 20), text_size = size.small)
+        table.cell(hudTbl, 0, 2, "Support", text_color = color.white, bgcolor = color.new(color.green, 20), text_size = size.small)
+        table.cell(hudTbl, 1, 2, supTxt, text_color = color.white, bgcolor = color.new(color.green, 20), text_size = size.small)
+        table.cell(hudTbl, 0, 3, "Bias", text_color = color.white, bgcolor = bCol, text_size = size.small)
+        table.cell(hudTbl, 1, 3, bias, text_color = color.white, bgcolor = bCol, text_size = size.small)
+        table.cell(hudTbl, 0, 4, "Now", text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
+        table.cell(hudTbl, 1, 4, str.tostring(close, format.mintick) + (close >= todayOpen ? "  ▲ vs open" : "  ▼ vs open"), text_color = close >= todayOpen ? color.lime : color.red, bgcolor = color.new(color.black, 0), text_size = size.small)
 
 // ── Alerts on the WEEKLY key levels (the structural ones) ────────────────────
 alertcondition(not na(wPocLvl) and low <= wPocLvl and high >= wPocLvl, "Price at weekly POC", "{{ticker}} trading at the weekly Volume Profile POC")
