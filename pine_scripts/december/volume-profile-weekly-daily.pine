@@ -110,6 +110,7 @@ showHUD  = input.bool(true, "Show daily-bias HUD", group = gH)
 hudNear  = input.float(0.15, "Open 'at' a wall within (%)", minval = 0, step = 0.01, group = gH)
 hudPos   = input.string("top_left", "HUD position", options = ["top_left", "top_right", "bottom_left", "bottom_right"], group = gH)
 sigTF    = input.timeframe("15", "Decision signal candle TF", group = gH, tooltip = "SHORT = a candle of this TF rejects at resistance (wick in, closes back below). LONG = a candle closes back above support (dips in, closes over). Default 15m.")
+armPct   = input.float(0.25, "Arm a setup when the open is within % of the wall", minval = 0, step = 0.05, group = gH, tooltip = "Location gate: only propose a SHORT when the day OPENED within this % of resistance, and a LONG when it opened within this % of support. Opened far from both = NO EDGE — no blind shorts mid-range.")
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 f_lblSize(string s) => s == "tiny" ? size.tiny : s == "small" ? size.small : s == "large" ? size.large : size.normal
@@ -530,23 +531,24 @@ if barstate.islast
         // support (dipped in, closed back above).
         bool shortTrig = not na(resP) and not na(sigH) and not na(sigC) and sigH >= resP and sigC < resP
         bool longTrig  = not na(supP) and not na(sigL) and not na(sigC) and sigL <= supP and sigC > supP
-        string decision = "WAIT — no " + str.tostring(sigTF) + " trigger yet"
+        // Location gate: only arm a setup if the day OPENED near that wall (no blind
+        // mid-range shorts). atRes = opened within armPct of resistance; atSup = of support.
+        bool atRes = not na(dUp) and dUp <= armPct
+        bool atSup = not na(dDn) and dDn <= armPct
+        string decision = "NO EDGE — opened mid-range; wait for price to reach a wall"
         color  dCol = color.new(color.gray, 0)
-        if shortTrig and longTrig
-            decision := "MIXED — both walls tagged; wait for a clean close"
-            dCol := color.new(color.gray, 0)
-        else if shortTrig
-            decision := "SHORT — " + str.tostring(sigTF) + " rejected " + resN + " " + str.tostring(resP, format.mintick)
+        if atRes and shortTrig
+            decision := "SHORT — " + str.tostring(sigTF) + " rejected " + resN + " (opened into it)"
             dCol := color.new(color.red, 0)
-        else if longTrig
-            decision := "LONG — " + str.tostring(sigTF) + " closed above " + supN + " " + str.tostring(supP, format.mintick)
+        else if atSup and longTrig
+            decision := "LONG — " + str.tostring(sigTF) + " closed above " + supN + " (opened on it)"
             dCol := color.new(color.green, 0)
-        else if not na(resP) and close > resP
-            decision := "WATCH LONG — above " + resN + "; needs to hold it as support"
-            dCol := color.new(color.green, 35)
-        else if not na(supP) and close < supP
-            decision := "WATCH SHORT — below " + supN + "; needs to hold it as resistance"
-            dCol := color.new(color.red, 35)
+        else if atRes
+            decision := "ARMED SHORT — opened at " + resN + "; wait for the " + str.tostring(sigTF) + " rejection"
+            dCol := color.new(color.red, 40)
+        else if atSup
+            decision := "ARMED LONG — opened at " + supN + "; wait for the " + str.tostring(sigTF) + " close above"
+            dCol := color.new(color.green, 40)
 
         table.cell(hudTbl, 0, 0, "TODAY", text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
         table.cell(hudTbl, 1, 0, "open " + str.tostring(todayOpen, format.mintick), text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
