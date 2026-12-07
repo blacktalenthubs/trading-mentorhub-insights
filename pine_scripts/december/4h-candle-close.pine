@@ -1,4 +1,17 @@
 //@version=6
+// 4h-candle-close v2026.12.06.7 — SWEEPS SCOPED TO THE CURRENT
+//   SESSION (Victor, 2026-12-06, Sunday night on SPY: "we should
+//   see sweeps from the current trading session only — the sweep
+//   happening while Asia is running, not Friday's. Asia is sweeping
+//   the NY Friday lines"). v.5/.6 cleared sweeps only at the NY
+//   freeze (16:00 ET) / London roll (~08:00 ET), but over a weekend
+//   the NY set governs UNBROKEN from Friday 16:00 ET to Monday — no
+//   roll fires Sat/Sun — so Friday's sweeps stayed on the Sunday-
+//   night chart. Now the marks also clear at each SESSION open
+//   (Asia / London / NY, session inputs) AND after any multi-hour
+//   gap (the weekend, a halt), so the chart shows only the session
+//   being traded right now. Toggle + session windows in the Sweeps
+//   group (default ON; turn it off for the old whole-overnight view).
 // 4h-candle-close v2026.12.06.6 — SWEEP = A 15m CLOSE THROUGH A
 //   GOVERNING LINE (Victor, 2026-12-06: "sweep arrow when a 15m
 //   candle closes below or above any of the line, within the
@@ -317,7 +330,11 @@ showLongTags = input.bool(true, "Show LONG tags", group = gS, tooltip = "Draw ma
 showShortTags = input.bool(true, "Show SHORT tags", group = gS, tooltip = "Draw markers for SHORT signals. Same switch as the LONG one, for the short side.")
 
 gW = "Sweeps — the current candle vs the prior session's lines"
-showSweeps = input.bool(true, "Mark 15m sweeps of the governing session's lines", group = gW, tooltip = "The current session trading the prior session's levels: while the NY set governs (overnight / Asia), sweeps are read against NY-H, NY-L, NY-C and the prior NY-H / NY-L; while the London set governs (the RTH day), against PRE-H, PRE-L, PRE-C and the prior PRE-H / PRE-L. A sweep is a completed 15-minute candle whose CLOSE crosses a line: closes ABOVE a line it was at/below = ▲ sweep above the candle; closes BELOW a line it was at/above = ▼ sweep below it. Every crossing is marked (cross back and across again = two arrows). Only the current governing stretch's sweeps are shown: when the set rolls, the old marks are cleared, so history stays clean.")
+showSweeps = input.bool(true, "Mark 15m sweeps of the governing session's lines", group = gW, tooltip = "The current session trading the prior session's levels: while the NY set governs (overnight / Asia), sweeps are read against NY-H, NY-L, NY-C and the prior NY-H / NY-L; while the London set governs (the RTH day), against PRE-H, PRE-L, PRE-C and the prior PRE-H / PRE-L. A sweep is a completed 15-minute candle whose CLOSE crosses a line: closes ABOVE a line it was at/below = ▲ sweep above the candle; closes BELOW a line it was at/above = ▼ sweep below it. Every crossing is marked (cross back and across again = two arrows).")
+swSessionScope = input.bool(true, "Only the current session's sweeps (reset each session open + after any gap)", group = gW, tooltip = "ON = the sweep marks clear at the start of each session (Asia / London / NY below) AND after any multi-hour gap (the weekend, an overnight halt), so on a Sunday night you see only the Asia session's sweeps of the Friday NY lines — never Friday's own. OFF = sweeps clear only at the NY freeze / London roll (the whole overnight stretch's sweeps show).")
+swAsia = input.session("1800-0300", "  Asia session (ET)", group = gW)
+swLon  = input.session("0300-0930", "  London session (ET)", group = gW)
+swNy   = input.session("0930-1600", "  NY session (ET)", group = gW)
 
 // ── Detect the 4H roll ──────────────────────────────────────────────
 // time(tf, session, tz) returns the OPEN time of the tf-bar the current chart
@@ -701,11 +718,25 @@ if showSig and newTen and not na(c10) and not na(c10p) and not na(h10) and not n
 // ticker, like the 10m signal bars (c15p = the 15m close two bars back).
 [c15, h15, l15, c15p, tc15] = request.security(extTkr, "15", [close[1], high[1], low[1], close[2], time_close[1]], lookahead = barmerge.lookahead_on)
 bool new15 = not na(tc15) and ta.change(tc15) != 0
+// Current session (Asia / London / NY) by the chart clock in ET — sweeps are
+// scoped to it: they clear when the session changes AND after any multi-hour gap
+// (the weekend, a halt), so a Sunday-night chart shows only the Asia session's
+// sweeps of the Friday NY lines, never Friday's own. swSessPrev is held across a
+// no-session gap (16:00–18:00 ET) so re-entry into a session still flags a change.
+bool inNyS   = not na(time(timeframe.period, swNy,   rthTz))
+bool inAsiaS = not na(time(timeframe.period, swAsia, rthTz))
+bool inLonS  = not na(time(timeframe.period, swLon,  rthTz))
+int swSessNow = inNyS ? 1 : inAsiaS ? 2 : inLonS ? 3 : 0
+var int swSessPrev = 0
+bool swSessChanged = swSessionScope and swSessNow != 0 and swSessNow != swSessPrev
+if swSessNow != 0
+    swSessPrev := swSessNow
+bool swBigGap = swSessionScope and bar_index > 0 and (time - time[1]) > 7200000   // >2h since the last bar = a new session block (weekend / halt)
 var label[] swQ = array.new_label()
-if newPre or nyFreeze
-    // a new governing stretch starts — the old stretch's sweep
-    // marks come off the chart; only the current trading
-    // candles carry sweeps, never the historical data
+if newPre or nyFreeze or swSessChanged or swBigGap
+    // a new session / stretch starts — the old one's sweep marks come
+    // off the chart; only the session being traded right now carries
+    // sweeps, never Friday's or an earlier overnight's
     if array.size(swQ) > 0
         for q = array.size(swQ) - 1 to 0
             label.delete(array.get(swQ, q))
