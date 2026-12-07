@@ -15,6 +15,23 @@
 // chart's day) the map locks from the swings known at the prior day's end,
 // draws across the new day only, and trades all day. No intraday updates.
 //
+// v2026.12.06.18 — LIVE MAP MODE (Victor, 2026-12-07 07:58 CT:
+// "a new session has been [going] — it's not useful if I have
+// to keep drawing the lines myself"): he is right for a 23/5
+// market — Monday's RTH opens after Sunday night, Asia and
+// London have already printed a new low (723) and new highs
+// against Friday's frozen map, and the frozen lines cannot
+// help him until tonight's roll. New "Map mode" input,
+// default LIVE: the drawn lines are the completed live map
+// (the same ladder-rule read the after-close prep view used)
+// — a fresh high promotes to prev high at once, a fresh low
+// takes the next-low slot, prev low stays the last low price
+// bounced from — updating as 1H swings confirm, all day, no
+// manual drawing. FROZEN keeps the old daily-prep behaviour
+// (the day's map locked at the ET roll). Control and the
+// line events read off whichever map is drawn. The alert
+// LANE still trades the frozen daily map — unchanged.
+//
 // v2026.12.06.17 — SWEEP MARKERS REMOVED (Victor, 2026-12-06
 // 21:15 CT: "oh no. this is not for four lines. this is for
 // the 4h candle sessions"): v.15/v.16 put the 15m sweep
@@ -224,7 +241,7 @@
 //       in the bottom band, low lost  → SELLERS IN CONTROL
 //       under the next low            → SELLERS TOOK THE BOTTOM LINE
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("Four Lines — who is in control v2026.12.06.17", shorttitle = "Four Lines v2026.12.06.17", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
+indicator("Four Lines — who is in control v2026.12.06.18", shorttitle = "Four Lines v2026.12.06.18", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
 
 // ── Inputs ──
 grpS = "Swings"
@@ -238,6 +255,7 @@ prevWidth = input.int(2, "Prev lines thickness", minval = 1, maxval = 4, group =
 nextWidth = input.int(1, "Next lines thickness", minval = 1, maxval = 4, group = grpD)
 tagSize = input.string("Small", "Tag size", options = ["Tiny", "Small", "Normal"], group = grpD)
 showHud = input.bool(true, "Show HUD", group = grpD)
+mapMode = input.string("Live", "Map mode", options = ["Live", "Frozen"], group = grpD, tooltip = "Live: the lines follow the swings as they confirm — a fresh high becomes the prev high at once, a fresh low takes the next-low slot, the prev low stays the last low price bounced from. The map updates all day by itself. Frozen: the daily-prep map, locked at the midnight ET roll for the whole day (the pre-v.18 behaviour).")
 f_lstyle(string s) => s == "dashed" ? line.style_dashed : s == "dotted" ? line.style_dotted : line.style_solid
 f_tsize(string s) => s == "Small" ? size.small : s == "Normal" ? size.normal : size.tiny
 
@@ -423,29 +441,31 @@ hasNL = frozenOn and not na(fNL)
 // Sunday the chart still showed Thursday's lines while Friday's
 // leg — SNDK prev low at Friday's 94 low — was already done).
 // Monday's open roll freezes that same leg for trading.
-bool prepMode = barstate.islast and not barstate.isrealtime and frozenOn and livePair and dayofmonth(time, "America/New_York") != dayofmonth(timenow, "America/New_York")
-float dNH = prepMode ? cmpNH : fNH
-float dPH = prepMode ? cmpPH : fPH
-float dPL = prepMode ? cmpPL : fPL
-float dNL = prepMode ? cmpNL : fNL
+bool liveMode = mapMode == "Live" and livePair
+bool mapOn = frozenOn or liveMode
+bool prepMode = not liveMode and barstate.islast and not barstate.isrealtime and frozenOn and livePair and dayofmonth(time, "America/New_York") != dayofmonth(timenow, "America/New_York")
+float dNH = liveMode ? cmpNH : prepMode ? cmpNH : fNH
+float dPH = liveMode ? cmpPH : prepMode ? cmpPH : fPH
+float dPL = liveMode ? cmpPL : prepMode ? cmpPL : fPL
+float dNL = liveMode ? cmpNL : prepMode ? cmpNL : fNL
 bool dHasNH = not na(dNH)
 bool dHasNL = not na(dNL)
-int dStart = prepMode and not na(legBar) ? legBar : fStartBar
-string dispLines = prepMode ? f_dowName(dayofweek(time, "America/New_York")) + "'s lines — drawn for the next session" : fFrom + "'s lines — drawn for today"
+int dStart = (liveMode or prepMode) and not na(legBar) ? legBar : fStartBar
+string dispLines = liveMode ? "Live lines — follow the swings" : prepMode ? f_dowName(dayofweek(time, "America/New_York")) + "'s lines — drawn for the next session" : fFrom + "'s lines — drawn for today"
 
 // ── Today's line events on closes: a reclaim and a rejection flip control ──
-if frozenOn
-    if wasBelowPL and close > fPL
+if mapOn
+    if wasBelowPL and close > dPL
         lastEv := 1
-    if wasAbovePH and close < fPH
+    if wasAbovePH and close < dPH
         lastEv := -1
-    wasBelowPL := close < fPL
-    wasAbovePH := close > fPH
+    wasBelowPL := close < dPL
+    wasAbovePH := close > dPH
 
 // ── Who is in control — plain words, off the last close vs the frozen map ──
 string zoneTxt = "NO MAP YET"
 color  zoneCol = color.silver
-if frozenOn
+if mapOn
     if dHasNH and close >= dNH
         zoneTxt := "BUYERS IN CONTROL"
         zoneCol := color.new(#2e7d32, 0)
@@ -567,7 +587,7 @@ var label lbPL = na
 var label lbNL = na
 cHi  = color.new(#b71c1c, 0)
 cLo  = color.new(#2e7d32, 0)
-if frozenOn
+if mapOn
     // Fan the tags right when two drawn lines sit close, so words never stack.
     offNH = tagBars
     offPH = dHasNH and math.abs(dPH - dNH) <= dNH * 0.005 ? offNH + 7 : tagBars
