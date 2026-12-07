@@ -15,6 +15,15 @@
 // chart's day) the map locks from the swings known at the prior day's end,
 // draws across the new day only, and trades all day. No intraday updates.
 //
+// v2026.12.06.16 — ONE ARROW PER LINE (Victor, 2026-12-06
+// 21:12 CT: "this should be 1 arrow per line even if 15mins
+// close multiple times"): v.15's once-an-hour re-marking is
+// gone. Each frozen line gets ONE sweep arrow for the whole
+// day — the first 15m sweep of that line, whichever
+// direction — and no more, however often later 15m candles
+// sweep it again. The flags reset at the day roll, when the
+// new map freezes. The 40-label history cap stays.
+//
 // v2026.12.06.15 — SWEEP MARKERS (Victor, 2026-12-06 21:10 CT:
 // "for each of this 4 lines, can we add a sweep arrow when a
 // 15mins candle go above and close below the line or close
@@ -234,7 +243,7 @@
 //       in the bottom band, low lost  → SELLERS IN CONTROL
 //       under the next low            → SELLERS TOOK THE BOTTOM LINE
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("Four Lines — who is in control v2026.12.06.15", shorttitle = "Four Lines v2026.12.06.15", overlay = true, max_lines_count = 50, max_labels_count = 500, max_bars_back = 5000)
+indicator("Four Lines — who is in control v2026.12.06.16", shorttitle = "Four Lines v2026.12.06.16", overlay = true, max_lines_count = 50, max_labels_count = 500, max_bars_back = 5000)
 
 // ── Inputs ──
 grpS = "Swings"
@@ -249,7 +258,7 @@ nextWidth = input.int(1, "Next lines thickness", minval = 1, maxval = 4, group =
 tagSize = input.string("Small", "Tag size", options = ["Tiny", "Small", "Normal"], group = grpD)
 showHud = input.bool(true, "Show HUD", group = grpD)
 grpW = "Sweeps"
-showSweeps = input.bool(true, "Mark 15m sweeps of the four lines", group = grpW, tooltip = "A completed 15-minute candle that wicks through a frozen line and closes back on the other side is a sweep of that line: wick above + close below = \u25bc sweep at the candle high; wick below + close above = \u25b2 sweep at the candle low. Same line and direction re-marks at most once an hour.")
+showSweeps = input.bool(true, "Mark 15m sweeps of the four lines", group = grpW, tooltip = "A completed 15-minute candle that wicks through a frozen line and closes back on the other side is a sweep of that line: wick above + close below = \u25bc sweep at the candle high; wick below + close above = \u25b2 sweep at the candle low. ONE arrow per line per day — the first sweep only.")
 f_lstyle(string s) => s == "dashed" ? line.style_dashed : s == "dotted" ? line.style_dotted : line.style_solid
 f_tsize(string s) => s == "Small" ? size.small : s == "Normal" ? size.normal : size.tiny
 
@@ -639,17 +648,17 @@ if frozenOn
         lbNL := na
 
 // ── Sweeps: a completed 15m candle wicks through a frozen line ──
-// and closes back on the other side (v2026.12.06.15). Fetched the
+// and closes back on the other side (v2026.12.06.16). Fetched the
 // settled way — completed bars ([1] + lookahead_on), stepped on the
 // (high, low, close) triple changing, never on a fetched time.
 [mH, mL, mC] = request.security(syminfo.tickerid, "15", [high[1], low[1], close[1]], lookahead = barmerge.lookahead_on)
 bool newM15 = not na(mH) and (na(mH[1]) or mH != mH[1] or mL != mL[1] or mC != mC[1])
-var int m15n = 0
-var int[] swUp = array.from(-100, -100, -100, -100)
-var int[] swDn = array.from(-100, -100, -100, -100)
+var bool[] swDone = array.from(false, false, false, false)
 var label[] swQ = array.new_label()
+if newDay
+    for i = 0 to 3
+        array.set(swDone, i, false)
 if showSweeps and newM15
-    m15n += 1
     if frozenOn
         int swX = timeframe.in_seconds() <= 900 ? bar_index - 1 : bar_index
         float[] lvls = array.from(fNH, fPH, fPL, fNL)
@@ -657,11 +666,11 @@ if showSweeps and newM15
             float X = array.get(lvls, i)
             if not na(X)
                 color col = i <= 1 ? cHi : cLo
-                if mH > X and mC < X and m15n - array.get(swUp, i) >= 4
-                    array.set(swUp, i, m15n)
+                if mH > X and mC < X and not array.get(swDone, i)
+                    array.set(swDone, i, true)
                     array.push(swQ, label.new(swX, mH, "▼ sweep", xloc = xloc.bar_index, style = label.style_label_down, color = color.new(col, 10), textcolor = color.white, size = f_tsize(tagSize), yloc = yloc.price))
-                if mL < X and mC > X and m15n - array.get(swDn, i) >= 4
-                    array.set(swDn, i, m15n)
+                if mL < X and mC > X and not array.get(swDone, i)
+                    array.set(swDone, i, true)
                     array.push(swQ, label.new(swX, mL, "▲ sweep", xloc = xloc.bar_index, style = label.style_label_up, color = color.new(col, 10), textcolor = color.white, size = f_tsize(tagSize), yloc = yloc.price))
         while array.size(swQ) > 40
             label.delete(array.shift(swQ))
