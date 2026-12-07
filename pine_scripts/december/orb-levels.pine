@@ -1,5 +1,5 @@
-// ORB + PD/PW Levels — clean horizontal lines (ORH/ORL, PDH/PDL, PWH/PWL)
-// v2026.12.07.1
+// ORB + PD/PW Levels — clean horizontal lines (ORH/ORL, PDH/PDL, PWH/PWL) + confluence
+// v2026.12.07.2
 // ORB  : high & low of the opening range (first N min of the NY RTH session).
 //        LOCKED to the NY regular session even on a 24h / extended chart, so the OR
 //        anchors at the 9:30 open — not at the chart's midnight day-roll.
@@ -31,6 +31,11 @@ cPDH = input.color(color.red,    "PDH color", group = "Display")
 cPDL = input.color(color.green,  "PDL color", group = "Display")
 cPWH = input.color(color.maroon, "PWH color", group = "Display")
 cPWL = input.color(color.olive,  "PWL color", group = "Display")
+
+// ── Confluence ──────────────────────────────────────────────────────────────
+confOn  = input.bool(true, "Merge levels in confluence", group = "Confluence")
+confPct = input.float(0.08, "  …within this % of price", minval = 0.0, step = 0.01, group = "Confluence")
+cMerge  = input.color(color.gray, "Merged (confluence) color", group = "Confluence")
 
 _baseMin = timeframe.in_seconds(baseTf) / 60.0
 
@@ -77,13 +82,42 @@ if barstate.islast
             label.delete(array.get(dlb, i))
     array.clear(dlb)
 
+    // greedy clustering over SHOWN, non-na levels (merge those in confluence)
+    cP = array.new_float()    // cluster mean price
+    cN = array.new_string()   // joined names
+    cC = array.new_color()    // color (mixed -> cMerge)
+    cK = array.new_int()      // count in cluster
+    cX = array.new_bool()     // mixed-color flag
+    for i = 0 to 5
+        float p = array.get(prc, i)
+        if array.get(sh, i) and not na(p)
+            int found = -1
+            if confOn and array.size(cP) > 0
+                for j = 0 to array.size(cP) - 1
+                    if math.abs(array.get(cP, j) - p) <= p * confPct / 100.0
+                        found := j
+            if found >= 0
+                int   k    = array.get(cK, found)
+                float mean = (array.get(cP, found) * k + p) / (k + 1)
+                array.set(cP, found, mean)
+                array.set(cN, found, array.get(cN, found) + " + " + array.get(nm, i))
+                array.set(cK, found, k + 1)
+                if array.get(cC, found) != array.get(cl, i)
+                    array.set(cX, found, true)
+            else
+                array.push(cP, p)
+                array.push(cN, array.get(nm, i))
+                array.push(cC, array.get(cl, i))
+                array.push(cK, 1)
+                array.push(cX, false)
+
     exv = extendLeft ? extend.left : extend.none
     int rx = bar_index + labelOff
-    for i = 0 to 5
-        float px = array.get(prc, i)
-        if array.get(sh, i) and not na(px)
-            color co = array.get(cl, i)
-            line ln = line.new(bar_index, px, rx, px, color = co, width = lineWidth, extend = exv)
+    if array.size(cP) > 0
+        for j = 0 to array.size(cP) - 1
+            float pr2 = array.get(cP, j)
+            color co  = array.get(cX, j) ? cMerge : array.get(cC, j)
+            line ln = line.new(bar_index, pr2, rx, pr2, color = co, width = lineWidth, extend = exv)
             array.push(dls, ln)
-            label lb = label.new(rx, px, array.get(nm, i) + " " + str.tostring(px, format.mintick), style = label.style_label_left, color = color.new(co, 88), textcolor = co, size = size.small)
+            label lb = label.new(rx, pr2, array.get(cN, j) + " " + str.tostring(pr2, format.mintick), style = label.style_label_left, color = color.new(co, 88), textcolor = co, size = size.small)
             array.push(dlb, lb)
