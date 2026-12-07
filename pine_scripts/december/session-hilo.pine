@@ -63,6 +63,7 @@ f_sess(string sess, string name, color col) =>
             else
                 label.set_xy(lbH, bar_index, lastH), label.set_text(lbH, tH)
                 label.set_xy(lbL, bar_index, lastL), label.set_text(lbL, tL)
+    0  // explicit, consistent return (side-effect function)
 
 f_sess(sNyPm, "NY-pm",  cNyPm)
 f_sess(sAsia, "Asia",   cAsia)
