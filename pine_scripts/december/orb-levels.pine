@@ -1,0 +1,89 @@
+// ORB + PD/PW Levels — clean horizontal lines (ORH/ORL, PDH/PDL, PWH/PWL)
+// v2026.12.07.1
+// ORB  : high & low of the opening range (first N min of the NY RTH session).
+//        LOCKED to the NY regular session even on a 24h / extended chart, so the OR
+//        anchors at the 9:30 open — not at the chart's midnight day-roll.
+// PD/PW: prior-day and prior-week high & low, read from the REGULAR session, so on a
+//        24h chart they are the regular-market levels (not the 24h range).
+// All levels are timeframe-independent (computed via request.security) and drawn as
+// horizontal lines that extend left, with a tag on the right — same style as the
+// 4h/session lines. No stepping/zig-zag plots.
+//@version=6
+indicator("ORB + PD/PW Levels", "orb-lvls", overlay = true, max_lines_count = 20, max_labels_count = 20)
+
+// ── Opening range ─────────────────────────────────────────────────────────────
+orMin   = input.int(15, "Opening-range minutes", minval = 5, step = 5, group = "Opening range")
+baseTf  = input.timeframe("15", "Lock OR to this base TF", group = "Opening range")
+rthSess = input.session("0930-1600", "NY RTH session (anchors the 9:30 open)", group = "Opening range")
+rthTz   = input.string("America/New_York", "Session timezone", group = "Opening range")
+
+// ── Which levels ──────────────────────────────────────────────────────────────
+showOR = input.bool(true, "ORH / ORL", group = "Levels")
+showPD = input.bool(true, "PDH / PDL", group = "Levels")
+showPW = input.bool(true, "PWH / PWL", group = "Levels")
+
+// ── Display ───────────────────────────────────────────────────────────────────
+extendLeft = input.bool(true, "Extend lines to the left", group = "Display")
+labelOff   = input.int(15, "Tag offset (bars to the right)", minval = 0, group = "Display")
+lineWidth  = input.int(1, "Line width", minval = 1, maxval = 4, group = "Display")
+cOR  = input.color(color.teal,   "ORB color", group = "Display")
+cPDH = input.color(color.red,    "PDH color", group = "Display")
+cPDL = input.color(color.green,  "PDL color", group = "Display")
+cPWH = input.color(color.maroon, "PWH color", group = "Display")
+cPWL = input.color(color.olive,  "PWL color", group = "Display")
+
+_baseMin = timeframe.in_seconds(baseTf) / 60.0
+
+// ── OR high/low — first ceil(orMin/baseTf) base-TF bars after the RTH open, locked ──
+f_or() =>
+    var float _h = na
+    var float _l = na
+    var int   _sb = 0
+    bool _inR  = not na(time(baseTf, rthSess, rthTz))
+    bool _newR = _inR and not _inR[1]
+    int  _bars = math.max(1, math.round(orMin / _baseMin))
+    if _newR
+        _h := high
+        _l := low
+        _sb := 0
+    else if _inR and _sb < _bars - 1
+        _sb := _sb + 1
+        _h := math.max(_h, high)
+        _l := math.min(_l, low)
+    [_h, _l]
+[orh, orl] = request.security(syminfo.tickerid, baseTf, f_or(), lookahead = barmerge.lookahead_on)
+
+// ── PD / PW — from the REGULAR session so they're RTH levels even on a 24h chart ──
+rthTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
+[pdh, pdl] = request.security(rthTkr, "D", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+[pwh, pwl] = request.security(rthTkr, "W", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+
+// ── Draw as clean horizontal lines + right-edge tags (rebuilt on the last bar) ──
+prc = array.from(orh,   orl,   pdh,   pdl,   pwh,   pwl)
+nm  = array.from("ORH", "ORL", "PDH", "PDL", "PWH", "PWL")
+cl  = array.from(cOR,   cOR,   cPDH,  cPDL,  cPWH,  cPWL)
+sh  = array.from(showOR,showOR,showPD,showPD,showPW,showPW)
+
+var line[]  dls = array.new_line()
+var label[] dlb = array.new_label()
+
+if barstate.islast
+    if array.size(dls) > 0
+        for i = 0 to array.size(dls) - 1
+            line.delete(array.get(dls, i))
+    array.clear(dls)
+    if array.size(dlb) > 0
+        for i = 0 to array.size(dlb) - 1
+            label.delete(array.get(dlb, i))
+    array.clear(dlb)
+
+    exv = extendLeft ? extend.left : extend.none
+    int rx = bar_index + labelOff
+    for i = 0 to 5
+        float px = array.get(prc, i)
+        if array.get(sh, i) and not na(px)
+            color co = array.get(cl, i)
+            line ln = line.new(bar_index, px, rx, px, color = co, width = lineWidth, extend = exv)
+            array.push(dls, ln)
+            label lb = label.new(rx, px, array.get(nm, i) + " " + str.tostring(px, format.mintick), style = label.style_label_left, color = color.new(co, 88), textcolor = co, size = size.small)
+            array.push(dlb, lb)
