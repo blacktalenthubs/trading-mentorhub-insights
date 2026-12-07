@@ -1,15 +1,17 @@
-// ORB + PD/PW Levels — clean horizontal lines (ORH/ORL, PDH/PDL, PWH/PWL) + confluence
-// v2026.12.07.2
-// ORB  : high & low of the opening range (first N min of the NY RTH session).
-//        LOCKED to the NY regular session even on a 24h / extended chart, so the OR
-//        anchors at the 9:30 open — not at the chart's midnight day-roll.
-// PD/PW: prior-day and prior-week high & low, read from the REGULAR session, so on a
-//        24h chart they are the regular-market levels (not the 24h range).
-// All levels are timeframe-independent (computed via request.security) and drawn as
-// horizontal lines that extend left, with a tag on the right — same style as the
-// 4h/session lines. No stepping/zig-zag plots.
+// ORB + Levels + Daily-Bias HUD
+// v2026.12.07.3
+// Levels (clean horizontal lines, extend-left, right-edge tag, timeframe-independent):
+//   ORH/ORL  — opening range (first N min of the NY RTH session), RTH-locked for 24h charts
+//   PDH/PDL  — prior day   high/low   (regular session)
+//   PWH/PWL  — prior week  high/low   (regular session)
+//   PMH/PML  — prior month high/low   (regular session)
+// Confluence: levels within a % tolerance merge into one line with a combined tag.
+// HUD: today's RTH open + nearest wall ABOVE (resistance) / BELOW (support) + a bias read
+//   (e.g. "opened INTO resistance — rejection risk" / "opened ON support — dip-buy if it holds").
+// NOTE: volume-profile walls (POC/VAH/VAL/HVN/LVN) live in the separate vp-day-trade-signals
+//   indicator — this file does NOT recompute them. It reads S/R off the session levels above.
 //@version=6
-indicator("ORB + PD/PW Levels", "orb-lvls", overlay = true, max_lines_count = 20, max_labels_count = 20)
+indicator("ORB + Levels + Bias", "orb-lvls", overlay = true, max_lines_count = 30, max_labels_count = 30)
 
 // ── Opening range ─────────────────────────────────────────────────────────────
 orMin   = input.int(15, "Opening-range minutes", minval = 5, step = 5, group = "Opening range")
@@ -18,9 +20,10 @@ rthSess = input.session("0930-1600", "NY RTH session (anchors the 9:30 open)", g
 rthTz   = input.string("America/New_York", "Session timezone", group = "Opening range")
 
 // ── Which levels ──────────────────────────────────────────────────────────────
-showOR = input.bool(true, "ORH / ORL", group = "Levels")
-showPD = input.bool(true, "PDH / PDL", group = "Levels")
-showPW = input.bool(true, "PWH / PWL", group = "Levels")
+showOR  = input.bool(true, "ORH / ORL", group = "Levels")
+showPD  = input.bool(true, "PDH / PDL (prior day)", group = "Levels")
+showPW  = input.bool(true, "PWH / PWL (prior week)", group = "Levels")
+showPM  = input.bool(true, "PMH / PML (prior month)", group = "Levels")
 
 // ── Display ───────────────────────────────────────────────────────────────────
 extendLeft = input.bool(true, "Extend lines to the left", group = "Display")
@@ -31,11 +34,18 @@ cPDH = input.color(color.red,    "PDH color", group = "Display")
 cPDL = input.color(color.green,  "PDL color", group = "Display")
 cPWH = input.color(color.maroon, "PWH color", group = "Display")
 cPWL = input.color(color.olive,  "PWL color", group = "Display")
+cPMH = input.color(color.new(color.red, 20),   "PMH color", group = "Display")
+cPML = input.color(color.new(color.green, 20), "PML color", group = "Display")
 
-// ── Confluence ──────────────────────────────────────────────────────────────
+// ── Confluence ────────────────────────────────────────────────────────────────
 confOn  = input.bool(true, "Merge levels in confluence", group = "Confluence")
 confPct = input.float(0.08, "  …within this % of price", minval = 0.0, step = 0.01, group = "Confluence")
 cMerge  = input.color(color.gray, "Merged (confluence) color", group = "Confluence")
+
+// ── HUD ───────────────────────────────────────────────────────────────────────
+showHUD = input.bool(true, "Show daily-bias HUD", group = "HUD")
+hudNear = input.float(0.15, "Open 'at' a wall within (%)", minval = 0.0, step = 0.01, group = "HUD")
+hudPos  = input.string("top_left", "HUD position", options = ["top_left", "top_right", "bottom_left", "bottom_right"], group = "HUD")
 
 _baseMin = timeframe.in_seconds(baseTf) / 60.0
 
@@ -58,21 +68,50 @@ f_or() =>
     [_h, _l]
 [orh, orl] = request.security(syminfo.tickerid, baseTf, f_or(), lookahead = barmerge.lookahead_on)
 
-// ── PD / PW — from the REGULAR session so they're RTH levels even on a 24h chart ──
+// ── PD / PW / PM — from the REGULAR session (RTH levels even on a 24h chart) ──
 rthTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
 [pdh, pdl] = request.security(rthTkr, "D", [high[1], low[1]], lookahead = barmerge.lookahead_on)
 [pwh, pwl] = request.security(rthTkr, "W", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+[pmh, pml] = request.security(rthTkr, "M", [high[1], low[1]], lookahead = barmerge.lookahead_on)
 
-// ── Draw as clean horizontal lines + right-edge tags (rebuilt on the last bar) ──
-prc = array.from(orh,   orl,   pdh,   pdl,   pwh,   pwl)
-nm  = array.from("ORH", "ORL", "PDH", "PDL", "PWH", "PWL")
-cl  = array.from(cOR,   cOR,   cPDH,  cPDL,  cPWH,  cPWL)
-sh  = array.from(showOR,showOR,showPD,showPD,showPW,showPW)
+// ── Today's RTH open / hi / lo (for the HUD) ─────────────────────────────────
+bool inRc  = not na(time(timeframe.period, rthSess, rthTz))
+bool newRc = inRc and not inRc[1]
+var float todayOpen = na
+var float todayHi = na
+var float todayLo = na
+if newRc
+    todayOpen := open
+    todayHi := high
+    todayLo := low
+else if inRc
+    todayHi := math.max(todayHi, high)
+    todayLo := math.min(todayLo, low)
 
+// ── Build the level pool (last bar), confluence-cluster + draw ───────────────
 var line[]  dls = array.new_line()
 var label[] dlb = array.new_label()
+prc = array.new_float()
+nm  = array.new_string()
+cl  = array.new_color()
+
+f_add(bool show, float v, string name, color c) =>
+    if show and not na(v)
+        array.push(prc, v)
+        array.push(nm, name)
+        array.push(cl, c)
+    0
 
 if barstate.islast
+    f_add(showOR, orh, "ORH", cOR)
+    f_add(showOR, orl, "ORL", cOR)
+    f_add(showPD, pdh, "PDH", cPDH)
+    f_add(showPD, pdl, "PDL", cPDL)
+    f_add(showPW, pwh, "PWH", cPWH)
+    f_add(showPW, pwl, "PWL", cPWL)
+    f_add(showPM, pmh, "PMH", cPMH)
+    f_add(showPM, pml, "PML", cPML)
+
     if array.size(dls) > 0
         for i = 0 to array.size(dls) - 1
             line.delete(array.get(dls, i))
@@ -82,15 +121,15 @@ if barstate.islast
             label.delete(array.get(dlb, i))
     array.clear(dlb)
 
-    // greedy clustering over SHOWN, non-na levels (merge those in confluence)
-    cP = array.new_float()    // cluster mean price
-    cN = array.new_string()   // joined names
-    cC = array.new_color()    // color (mixed -> cMerge)
-    cK = array.new_int()      // count in cluster
-    cX = array.new_bool()     // mixed-color flag
-    for i = 0 to 5
-        float p = array.get(prc, i)
-        if array.get(sh, i) and not na(p)
+    // greedy clustering
+    cP = array.new_float()
+    cN = array.new_string()
+    cC = array.new_color()
+    cK = array.new_int()
+    cX = array.new_bool()
+    if array.size(prc) > 0
+        for i = 0 to array.size(prc) - 1
+            float p = array.get(prc, i)
             int found = -1
             if confOn and array.size(cP) > 0
                 for j = 0 to array.size(cP) - 1
@@ -121,3 +160,63 @@ if barstate.islast
             array.push(dls, ln)
             label lb = label.new(rx, pr2, array.get(cN, j) + " " + str.tostring(pr2, format.mintick), style = label.style_label_left, color = color.new(co, 88), textcolor = co, size = size.small)
             array.push(dlb, lb)
+
+// ── Daily-bias HUD ───────────────────────────────────────────────────────────
+f_pos(string s) =>
+    s == "top_right" ? position.top_right : s == "bottom_left" ? position.bottom_left : s == "bottom_right" ? position.bottom_right : position.top_left
+
+var table hud = table.new(f_pos(hudPos), 2, 5, border_width = 1, frame_width = 1, frame_color = color.new(color.gray, 50))
+if showHUD and barstate.islast and not na(todayOpen) and array.size(prc) > 0
+    float resP = na
+    string resN = ""
+    float supP = na
+    string supN = ""
+    for i = 0 to array.size(prc) - 1
+        float p = array.get(prc, i)
+        if p > todayOpen
+            if na(resP) or p < resP
+                resP := p
+                resN := array.get(nm, i)
+        else if p < todayOpen
+            if na(supP) or p > supP
+                supP := p
+                supN := array.get(nm, i)
+    float dUp = not na(resP) ? (resP - todayOpen) / todayOpen * 100.0 : na
+    float dDn = not na(supP) ? (todayOpen - supP) / todayOpen * 100.0 : na
+
+    string bias = "Mid-range — let it pick a side"
+    color  bCol = color.new(color.gray, 0)
+    bool tappedRes = not na(resP) and not na(todayHi) and todayHi >= resP
+    bool tappedSup = not na(supP) and not na(todayLo) and todayLo <= supP
+    if not na(dUp) and dUp <= hudNear
+        bias := "Opened INTO resistance (" + resN + ") — rejection risk; long only on reclaim"
+        bCol := color.new(color.red, 0)
+    else if not na(dDn) and dDn <= hudNear
+        bias := "Opened ON support (" + supN + ") — dip-buy if it holds"
+        bCol := color.new(color.green, 0)
+    else if tappedRes and close < todayOpen
+        bias := "Rejected at " + resN + " — sellers control below it"
+        bCol := color.new(color.red, 15)
+    else if tappedSup and close > todayOpen
+        bias := "Held " + supN + " — buyers control above it"
+        bCol := color.new(color.green, 15)
+    else if not na(dUp) and not na(dDn) and dDn > dUp * 1.5
+        bias := "Sitting high — nearer resistance; bias down toward " + supN
+        bCol := color.new(color.red, 25)
+    else if not na(dUp) and not na(dDn) and dUp > dDn * 1.5
+        bias := "Sitting low — room up; bias up toward " + resN
+        bCol := color.new(color.green, 25)
+
+    string resTxt = na(resP) ? "—" : resN + " " + str.tostring(resP, format.mintick) + "  (+" + str.tostring(dUp, "0.00") + "%)"
+    string supTxt = na(supP) ? "—" : supN + " " + str.tostring(supP, format.mintick) + "  (−" + str.tostring(dDn, "0.00") + "%)"
+
+    table.cell(hud, 0, 0, "TODAY", text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
+    table.cell(hud, 1, 0, "open " + str.tostring(todayOpen, format.mintick), text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
+    table.cell(hud, 0, 1, "Resistance", text_color = color.white, bgcolor = color.new(color.red, 20), text_size = size.small)
+    table.cell(hud, 1, 1, resTxt, text_color = color.white, bgcolor = color.new(color.red, 20), text_size = size.small)
+    table.cell(hud, 0, 2, "Support", text_color = color.white, bgcolor = color.new(color.green, 20), text_size = size.small)
+    table.cell(hud, 1, 2, supTxt, text_color = color.white, bgcolor = color.new(color.green, 20), text_size = size.small)
+    table.cell(hud, 0, 3, "Bias", text_color = color.white, bgcolor = bCol, text_size = size.small)
+    table.cell(hud, 1, 3, bias, text_color = color.white, bgcolor = bCol, text_size = size.small)
+    table.cell(hud, 0, 4, "Now", text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
+    table.cell(hud, 1, 4, str.tostring(close, format.mintick) + (close >= todayOpen ? "  ▲ vs open" : "  ▼ vs open"), text_color = close >= todayOpen ? color.lime : color.red, bgcolor = color.new(color.black, 0), text_size = size.small)
