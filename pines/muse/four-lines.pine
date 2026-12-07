@@ -15,33 +15,14 @@
 // chart's day) the map locks from the swings known at the prior day's end,
 // draws across the new day only, and trades all day. No intraday updates.
 //
-// v2026.12.06.16 — ONE ARROW PER LINE (Victor, 2026-12-06
-// 21:12 CT: "this should be 1 arrow per line even if 15mins
-// close multiple times"): v.15's once-an-hour re-marking is
-// gone. Each frozen line gets ONE sweep arrow for the whole
-// day — the first 15m sweep of that line, whichever
-// direction — and no more, however often later 15m candles
-// sweep it again. The flags reset at the day roll, when the
-// new map freezes. The 40-label history cap stays.
-//
-// v2026.12.06.15 — SWEEP MARKERS (Victor, 2026-12-06 21:10 CT:
-// "for each of this 4 lines, can we add a sweep arrow when a
-// 15mins candle go above and close below the line or close
-// above the line — we just write a text: sweep with arrow
-// sign"): every completed 15-minute candle is now checked
-// against the four frozen lines. A candle that wicks ABOVE
-// a line and closes back BELOW it gets a "▼ sweep" label at
-// its high; a candle that wicks BELOW a line and closes back
-// ABOVE it gets a "▲ sweep" label at its low — in the swept
-// line's own colour (red for the highs, green for the lows).
-// The 15m bars are fetched completed ([1] + lookahead_on) and
-// stepped on the (high, low, close) values changing — the
-// same pattern as the 1H swings, never on a fetched time.
-// Hygiene: the same line and direction cannot re-mark within
-// 4 completed 15m bars (one hour — chop around a line marks
-// once), and at most 40 sweep labels are kept, oldest deleted
-// first, so the four line tags are never crowded out
-// (max_labels_count raised 50 -> 500 to hold them).
+// v2026.12.06.17 — SWEEP MARKERS REMOVED (Victor, 2026-12-06
+// 21:15 CT: "oh no. this is not for four lines. this is for
+// the 4h candle sessions"): v.15/v.16 put the 15m sweep
+// arrows on THIS script by mistake — they belong on the
+// 4h-candle-close Pine, whose session lines they now mark
+// (v2026.12.06.2 there). This build is v.14's content
+// exactly, retitled: no sweep code, no extra inputs,
+// max_labels_count back to 50.
 //
 // v2026.12.06.14 — PLAIN WORDS (Victor, 2026-12-06: "just say
 // it as it is for any trader to understand"): the 4H trend
@@ -243,7 +224,7 @@
 //       in the bottom band, low lost  → SELLERS IN CONTROL
 //       under the next low            → SELLERS TOOK THE BOTTOM LINE
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("Four Lines — who is in control v2026.12.06.16", shorttitle = "Four Lines v2026.12.06.16", overlay = true, max_lines_count = 50, max_labels_count = 500, max_bars_back = 5000)
+indicator("Four Lines — who is in control v2026.12.06.17", shorttitle = "Four Lines v2026.12.06.17", overlay = true, max_lines_count = 50, max_labels_count = 50, max_bars_back = 5000)
 
 // ── Inputs ──
 grpS = "Swings"
@@ -257,8 +238,6 @@ prevWidth = input.int(2, "Prev lines thickness", minval = 1, maxval = 4, group =
 nextWidth = input.int(1, "Next lines thickness", minval = 1, maxval = 4, group = grpD)
 tagSize = input.string("Small", "Tag size", options = ["Tiny", "Small", "Normal"], group = grpD)
 showHud = input.bool(true, "Show HUD", group = grpD)
-grpW = "Sweeps"
-showSweeps = input.bool(true, "Mark 15m sweeps of the four lines", group = grpW, tooltip = "A completed 15-minute candle that wicks through a frozen line and closes back on the other side is a sweep of that line: wick above + close below = \u25bc sweep at the candle high; wick below + close above = \u25b2 sweep at the candle low. ONE arrow per line per day — the first sweep only.")
 f_lstyle(string s) => s == "dashed" ? line.style_dashed : s == "dotted" ? line.style_dotted : line.style_solid
 f_tsize(string s) => s == "Small" ? size.small : s == "Normal" ? size.normal : size.tiny
 
@@ -646,34 +625,6 @@ if frozenOn
         lnNL := na
         label.delete(lbNL)
         lbNL := na
-
-// ── Sweeps: a completed 15m candle wicks through a frozen line ──
-// and closes back on the other side (v2026.12.06.16). Fetched the
-// settled way — completed bars ([1] + lookahead_on), stepped on the
-// (high, low, close) triple changing, never on a fetched time.
-[mH, mL, mC] = request.security(syminfo.tickerid, "15", [high[1], low[1], close[1]], lookahead = barmerge.lookahead_on)
-bool newM15 = not na(mH) and (na(mH[1]) or mH != mH[1] or mL != mL[1] or mC != mC[1])
-var bool[] swDone = array.from(false, false, false, false)
-var label[] swQ = array.new_label()
-if newDay
-    for i = 0 to 3
-        array.set(swDone, i, false)
-if showSweeps and newM15
-    if frozenOn
-        int swX = timeframe.in_seconds() <= 900 ? bar_index - 1 : bar_index
-        float[] lvls = array.from(fNH, fPH, fPL, fNL)
-        for i = 0 to 3
-            float X = array.get(lvls, i)
-            if not na(X)
-                color col = i <= 1 ? cHi : cLo
-                if mH > X and mC < X and not array.get(swDone, i)
-                    array.set(swDone, i, true)
-                    array.push(swQ, label.new(swX, mH, "▼ sweep", xloc = xloc.bar_index, style = label.style_label_down, color = color.new(col, 10), textcolor = color.white, size = f_tsize(tagSize), yloc = yloc.price))
-                if mL < X and mC > X and not array.get(swDone, i)
-                    array.set(swDone, i, true)
-                    array.push(swQ, label.new(swX, mL, "▲ sweep", xloc = xloc.bar_index, style = label.style_label_up, color = color.new(col, 10), textcolor = color.white, size = f_tsize(tagSize), yloc = yloc.price))
-        while array.size(swQ) > 40
-            label.delete(array.shift(swQ))
 
 // The 4H trend, from the last six completed 4H bars: compare the
 // last two swing highs and the last two swing lows (a bar that
