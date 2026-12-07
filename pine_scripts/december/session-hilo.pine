@@ -1,0 +1,74 @@
+// Session Hi/Lo — most recent NY-pm, Asia, London high & low
+// v2026.12.07.1
+// Draws the high and low of the most recently COMPLETED NY-pm, Asia, and London
+// sessions as horizontal levels. No relay, no sweeps — just the three sets of levels.
+// Each level freezes when its session ends and holds until that session prints again.
+// Windows are inputs — set them to match your KillZones (and the right timezone).
+//@version=6
+indicator("Session Hi/Lo · NY-pm/Asia/London", "sess-hilo", overlay = true, max_lines_count = 20, max_labels_count = 20)
+
+// ── Session windows (edit to match your killzones) ──────────────────────────
+tz     = input.string("America/New_York", "Session timezone", group = "Sessions")
+sNyPm  = input.session("1230-1600", "NY-pm window", group = "Sessions")
+sAsia  = input.session("1800-0300", "Asia window",  group = "Sessions")
+sLon   = input.session("0300-0930", "London window", group = "Sessions")
+
+// ── Display ─────────────────────────────────────────────────────────────────
+showLabels  = input.bool(true, "Show labels", group = "Display")
+extendRight = input.bool(true, "Extend levels to the right edge", group = "Display")
+lineWidth   = input.int(1, "Line width", minval = 1, maxval = 4, group = "Display")
+
+cNyPm = input.color(color.orange,  "NY-pm color", group = "Display")
+cAsia = input.color(color.aqua,    "Asia color",  group = "Display")
+cLon  = input.color(color.fuchsia, "London color", group = "Display")
+
+// ── One self-contained tracker+drawer per session (per-call-site var state) ──
+f_sess(string sess, string name, color col) =>
+    var float formH = na
+    var float formL = na
+    var float lastH = na
+    var float lastL = na
+    var int   frBar = na
+    var line  lnH = na
+    var line  lnL = na
+    var label lbH = na
+    var label lbL = na
+
+    bool inS = not na(time(timeframe.period, sess, tz))
+    if inS
+        formH := na(formH) ? high : math.max(formH, high)
+        formL := na(formL) ? low  : math.min(formL, low)
+    else if not na(formH)
+        // session just ended -> freeze it as the most recent completed one
+        lastH := formH
+        lastL := formL
+        frBar := bar_index
+        formH := na
+        formL := na
+
+    if not na(lastH)
+        exv = extendRight ? extend.right : extend.none
+        if na(lnH)
+            lnH := line.new(frBar, lastH, bar_index, lastH, color = col, width = lineWidth, extend = exv)
+            lnL := line.new(frBar, lastL, bar_index, lastL, color = col, width = lineWidth, extend = exv)
+        else
+            line.set_xy1(lnH, frBar, lastH), line.set_xy2(lnH, bar_index, lastH), line.set_extend(lnH, exv), line.set_color(lnH, col), line.set_width(lnH, lineWidth)
+            line.set_xy1(lnL, frBar, lastL), line.set_xy2(lnL, bar_index, lastL), line.set_extend(lnL, exv), line.set_color(lnL, col), line.set_width(lnL, lineWidth)
+        if showLabels
+            string tH = name + " H " + str.tostring(lastH, format.mintick)
+            string tL = name + " L " + str.tostring(lastL, format.mintick)
+            if na(lbH)
+                lbH := label.new(bar_index, lastH, tH, style = label.style_label_left, color = color.new(col, 88), textcolor = col, size = size.small)
+                lbL := label.new(bar_index, lastL, tL, style = label.style_label_left, color = color.new(col, 88), textcolor = col, size = size.small)
+            else
+                label.set_xy(lbH, bar_index, lastH), label.set_text(lbH, tH)
+                label.set_xy(lbL, bar_index, lastL), label.set_text(lbL, tL)
+
+f_sess(sNyPm, "NY-pm",  cNyPm)
+f_sess(sAsia, "Asia",   cAsia)
+f_sess(sLon,  "London", cLon)
+
+// ── Coarse-timeframe warning ─────────────────────────────────────────────────
+var table hud = table.new(position.top_right, 1, 1, border_width = 1)
+if barstate.islast and timeframe.in_seconds() > 900
+    table.cell(hud, 0, 0, "⚠ USE A 15m OR LOWER CHART — sessions resolve from chart bars", text_color = color.white, bgcolor = color.new(color.orange, 10), text_size = size.small)
