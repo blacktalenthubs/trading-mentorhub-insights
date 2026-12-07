@@ -532,26 +532,38 @@ if barstate.islast
             bias := "Opened low — nearer support (" + supNo + ")"
             bCol := color.new(color.green, 25)
 
-        // Decision = arms when PRICE IS NOW within armPct of a wall (at the open OR after
-        // travelling into one intraday), then confirms on the signal candle.
+        // Regime (structure): above the anchor SMA (200 by default) = long lean, below = short.
+        float anchor = not na(sma4) ? sma4 : na
+        bool bull = not na(anchor) ? close > anchor : close > todayOpen
+        // Decision — three layers:
+        //   1) AT a wall + signal candle fired -> live SHORT/LONG
+        //   2) AT a wall, no trigger yet -> ARMED, wait for the candle
+        //   3) mid-range -> the structural PLAN (buy the pullback / sell the rally) with a
+        //      clear level + stop, instead of a dead "no edge".
         bool atRes = not na(dUp) and dUp <= armPct
         bool atSup = not na(dDn) and dDn <= armPct
         bool shortTrig = not na(resP) and not na(sigH) and not na(sigC) and sigH >= resP and sigC < resP
         bool longTrig  = not na(supP) and not na(sigL) and not na(sigC) and sigL <= supP and sigC > supP
-        string decision = "NO EDGE — between walls; wait for price to reach one"
+        string decision = "WAIT — no clear structure"
         color  dCol = color.new(color.gray, 0)
         if atRes and shortTrig
-            decision := "SHORT — " + str.tostring(sigTF) + " rejected " + resN
+            decision := "SHORT — " + str.tostring(sigTF) + " rejected " + resN + " (stop > it)"
             dCol := color.new(color.red, 0)
         else if atSup and longTrig
-            decision := "LONG — " + str.tostring(sigTF) + " closed above " + supN
+            decision := "LONG — " + str.tostring(sigTF) + " closed above " + supN + " (stop < it)"
             dCol := color.new(color.green, 0)
         else if atRes
-            decision := "ARMED SHORT — at " + resN + "; wait for the " + str.tostring(sigTF) + " rejection"
+            decision := "ARMED SHORT — at " + resN + "; wait for the " + str.tostring(sigTF) + " rejection (stop > it)"
             dCol := color.new(color.red, 40)
         else if atSup
-            decision := "ARMED LONG — at " + supN + "; wait for the " + str.tostring(sigTF) + " close above"
+            decision := "ARMED LONG — at " + supN + "; wait for the " + str.tostring(sigTF) + " close above (stop < it)"
             dCol := color.new(color.green, 40)
+        else if bull and not na(supP)
+            decision := "PLAN LONG — buy pullback to " + supN + " " + str.tostring(supP, format.mintick) + " (stop < it)" + (na(resP) ? "" : "; target " + resN + " " + str.tostring(resP, format.mintick))
+            dCol := color.new(color.green, 55)
+        else if not bull and not na(resP)
+            decision := "PLAN SHORT — sell rally to " + resN + " " + str.tostring(resP, format.mintick) + " (stop > it)" + (na(supP) ? "" : "; target " + supN + " " + str.tostring(supP, format.mintick))
+            dCol := color.new(color.red, 55)
 
         string resTxt = na(resP) ? "—" : resN + " " + str.tostring(resP, format.mintick) + "  (+" + str.tostring(dUp, "0.00") + "%)"
         string supTxt = na(supP) ? "—" : supN + " " + str.tostring(supP, format.mintick) + "  (−" + str.tostring(dDn, "0.00") + "%)"
