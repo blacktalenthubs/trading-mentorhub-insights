@@ -1,5 +1,5 @@
 //@version=6
-// session-candles v2026.12.07.5 — THE SESSION CANDLES (Victor,
+// session-candles v2026.12.07.6 — THE SESSION CANDLES (Victor,
 //   2026-12-07 11:24 CT: "give me a pine that capture the low and
 //   high/close of most recent NY, London, Asia sessions based on
 //   4h charts. NY seems to have pm and am"; 11:29 CT: "use prior
@@ -11,16 +11,20 @@
 //   a " ·×N" member count, the merged line drawn thicker;
 //   11:37 CT: "add pdl and pdh"; 11:38 CT: "for each lines, add
 //   a confluence with core levels: daily, weekly, monthly
-//   (low/high)" — the core levels PWH/PWL and PMH/PML join a
-//   line's tag as guests whenever they sit inside the band, the
-//   Four Lines guest treatment; PDH/PDL are drawn lines and
-//   drop to guests if their lines are switched off): on the 4H
-//   grid the New York day is TWO candles, so this Pine tracks
+//   (low/high)" — PWH/PWL and PMH/PML join a line's tag as
+//   guests inside the band, the Four Lines guest treatment;
+//   11:40 CT: "those hud info are not useful for decisions
+//   making. hud should be able to help in decisions to trade" —
+//   the numbers table is GONE; the HUD now reads the trade:
+//   the next level up and the next level down with their
+//   distances, where price sits (at a level / mid-range /
+//   breakout or breakdown ground), and how the last closed
+//   session finished (strong / weak / mid-range close)): on the
+//   4H grid the New York day is TWO candles, so this Pine tracks
 //   FOUR sessions and draws, for the most recent CLOSED one of
 //   each, its HIGH, LOW and CLOSE as lines with tags, plus
-//   PDH/PDL, plus a table with all the numbers. Windows
-//   (America/New_York, all editable in settings, aligned to
-//   the 4H grid):
+//   PDH/PDL. Windows (America/New_York, all editable in
+//   settings, aligned to the 4H grid):
 //     London  04:00–08:00 ET — the pre-RTH candle
 //     NY AM   08:00–12:00 ET — contains the 09:30 open
 //     NY PM   12:00–16:00 ET — the afternoon candle
@@ -32,7 +36,7 @@
 //   chart the windows do not exist intrabar and nothing forms.
 //   Lines extend left and terminate at their tags, the house
 //   treatment; close lines are dotted and faded.
-indicator("Session Candles — NY / London / Asia · v2026.12.07.5", shorttitle = "Sessions", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("Session Candles — NY / London / Asia · v2026.12.07.6", shorttitle = "Sessions", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 gS = "Sessions"
 tzIn     = input.string("America/New_York", "Session timezone", group = gS)
@@ -46,7 +50,8 @@ showPD    = input.bool(true, "Draw PDH / PDL (prior day high / low)", group = gD
 showConf  = input.bool(true, "Merge lines that sit on top of each other (confluence)", group = gD)
 confBand  = input.float(0.15, "  Confluence band %", minval = 0.01, maxval = 2, step = 0.01, group = gD) / 100.0
 showCore  = input.bool(true, "Core level confluence in tags (PWH / PWL / PMH / PML)", group = gD)
-showHud   = input.bool(true, "Show the numbers table", group = gD)
+showHud   = input.bool(true, "Show the decision HUD", group = gD)
+hudPos    = input.string("Top right", "  HUD position", options = ["Top right", "Top left", "Bottom right", "Bottom left"], group = gD)
 tagX    = input.int(8, "Tag column — bars right of the last bar (each line ends at its tag)", minval = 2, maxval = 40, group = gD)
 lblGap  = input.float(0.5, "Fan tags apart when levels are within ± % of each other", minval = 0.05, maxval = 5, step = 0.05, group = gD) / 100.0
 fanStep = input.int(4, "  Fan step (bars per collision)", minval = 1, maxval = 40, group = gD)
@@ -59,6 +64,7 @@ cPdh  = input.color(#EF5350, "PDH colour", inline = "c3", group = gD)
 cPdl  = input.color(#26A69A, "PDL colour", inline = "c3", group = gD)
 
 f_lblsize(string s) => s == "Small" ? size.small : s == "Normal" ? size.normal : size.tiny
+f_pos(string p) => p == "Top left" ? position.top_left : p == "Bottom right" ? position.bottom_right : p == "Bottom left" ? position.bottom_left : position.top_right
 // Tag fan (the 4h-candle-close pattern): count tags already placed
 // within lblGap of this level; each collision pushes this tag (and
 // its line end) fanStep bars further right, so tags never stack.
@@ -119,6 +125,8 @@ var float[] doneH   = array.new_float(4, na)
 var float[] doneL   = array.new_float(4, na)
 var float[] doneC   = array.new_float(4, na)
 var bool[]  wasIn   = array.new_bool(4, false)
+var int   lastSess = na
+var float lastCL   = na
 for s = 0 to 3
     bool inS = array.get(inArr, s)
     if inS
@@ -133,6 +141,9 @@ for s = 0 to 3
         array.set(doneH, s, array.get(formH, s))
         array.set(doneL, s, array.get(formL, s))
         array.set(doneC, s, close[1])
+        float rng = array.get(doneH, s) - array.get(doneL, s)
+        lastSess := s
+        lastCL   := rng > 0 ? (array.get(doneC, s) - array.get(doneL, s)) / rng : 0.5
         array.set(formH, s, na)
         array.set(formL, s, na)
     array.set(wasIn, s, inS)
@@ -260,42 +271,31 @@ for q = slot to 13
         label.delete(lb2)
         array.set(dLb, q, na)
 
-// ── The numbers table: sessions + the core levels ──
-var table hud = showHud ? table.new(position.top_right, 4, 11, bgcolor = color.new(#0d1318, 5), frame_color = color.new(color.gray, 60), frame_width = 1, border_color = color.new(color.gray, 85), border_width = 1) : na
+// ── The decision HUD: the next levels and where price sits ──
+// (the raw numbers live on the line tags; the HUD reads the trade)
+var table hud = showHud ? table.new(f_pos(hudPos), 1, 4, bgcolor = color.new(#0d1318, 5), frame_color = color.new(color.gray, 60), frame_width = 1, border_color = color.new(color.gray, 85), border_width = 1) : na
 if showHud and barstate.islast
-    table.cell(hud, 0, 0, "Session", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
-    table.cell(hud, 1, 0, "High", text_color = color.silver, text_size = size.small, text_halign = text.align_right)
-    table.cell(hud, 2, 0, "Low", text_color = color.silver, text_size = size.small, text_halign = text.align_right)
-    table.cell(hud, 3, 0, "Close", text_color = color.silver, text_size = size.small, text_halign = text.align_right)
-    for s = 0 to 3
-        float vH = array.get(doneH, s)
-        float vL = array.get(doneL, s)
-        float vC = array.get(doneC, s)
-        table.cell(hud, 0, s + 1, array.get(names, s), text_color = array.get(cols, s), text_size = size.small, text_halign = text.align_left)
-        table.cell(hud, 1, s + 1, na(vH) ? "—" : str.tostring(vH, format.mintick), text_color = color.white, text_size = size.small, text_halign = text.align_right)
-        table.cell(hud, 2, s + 1, na(vL) ? "—" : str.tostring(vL, format.mintick), text_color = color.white, text_size = size.small, text_halign = text.align_right)
-        table.cell(hud, 3, s + 1, na(vC) ? "—" : str.tostring(vC, format.mintick), text_color = color.white, text_size = size.small, text_halign = text.align_right)
-    table.cell(hud, 0, 5, "PDH", text_color = cPdh, text_size = size.small, text_halign = text.align_left)
-    table.cell(hud, 1, 5, na(pdh) ? "—" : str.tostring(pdh, format.mintick), text_color = color.white, text_size = size.small, text_halign = text.align_right)
-    table.cell(hud, 2, 5, "—", text_color = color.white, text_size = size.small, text_halign = text.align_right)
-    table.cell(hud, 3, 5, "—", text_color = color.white, text_size = size.small, text_halign = text.align_right)
-    table.cell(hud, 0, 6, "PDL", text_color = cPdl, text_size = size.small, text_halign = text.align_left)
-    table.cell(hud, 1, 6, "—", text_color = color.white, text_size = size.small, text_halign = text.align_right)
-    table.cell(hud, 2, 6, na(pdl) ? "—" : str.tostring(pdl, format.mintick), text_color = color.white, text_size = size.small, text_halign = text.align_right)
-    table.cell(hud, 3, 6, "—", text_color = color.white, text_size = size.small, text_halign = text.align_right)
-    table.cell(hud, 0, 7, "PWH", text_color = #FFB300, text_size = size.small, text_halign = text.align_left)
-    table.cell(hud, 1, 7, na(pwh) ? "—" : str.tostring(pwh, format.mintick), text_color = color.white, text_size = size.small, text_halign = text.align_right)
-    table.cell(hud, 2, 7, "—", text_color = color.white, text_size = size.small, text_halign = text.align_right)
-    table.cell(hud, 3, 7, "—", text_color = color.white, text_size = size.small, text_halign = text.align_right)
-    table.cell(hud, 0, 8, "PWL", text_color = #FFB300, text_size = size.small, text_halign = text.align_left)
-    table.cell(hud, 1, 8, "—", text_color = color.white, text_size = size.small, text_halign = text.align_right)
-    table.cell(hud, 2, 8, na(pwl) ? "—" : str.tostring(pwl, format.mintick), text_color = color.white, text_size = size.small, text_halign = text.align_right)
-    table.cell(hud, 3, 8, "—", text_color = color.white, text_size = size.small, text_halign = text.align_right)
-    table.cell(hud, 0, 9, "PMH", text_color = #BA68C8, text_size = size.small, text_halign = text.align_left)
-    table.cell(hud, 1, 9, na(pmh) ? "—" : str.tostring(pmh, format.mintick), text_color = color.white, text_size = size.small, text_halign = text.align_right)
-    table.cell(hud, 2, 9, "—", text_color = color.white, text_size = size.small, text_halign = text.align_right)
-    table.cell(hud, 3, 9, "—", text_color = color.white, text_size = size.small, text_halign = text.align_right)
-    table.cell(hud, 0, 10, "PML", text_color = #BA68C8, text_size = size.small, text_halign = text.align_left)
-    table.cell(hud, 1, 10, "—", text_color = color.white, text_size = size.small, text_halign = text.align_right)
-    table.cell(hud, 2, 10, na(pml) ? "—" : str.tostring(pml, format.mintick), text_color = color.white, text_size = size.small, text_halign = text.align_right)
-    table.cell(hud, 3, 10, "—", text_color = color.white, text_size = size.small, text_halign = text.align_right)
+    float pxNow = close
+    float upP = na
+    float dnP = na
+    string upN = ""
+    string dnN = ""
+    if nLv > 0
+        for q = 0 to nLv - 1
+            float p = array.get(lvP, q)
+            if p > pxNow and (na(upP) or p < upP)
+                upP := p
+                upN := array.get(lvN, q)
+            if p < pxNow and (na(dnP) or p > dnP)
+                dnP := p
+                dnN := array.get(lvN, q)
+    string rowUp = na(upP) ? "Next up — none · above every level" : "Next up — " + upN + " " + str.tostring(upP, format.mintick) + " · +" + str.tostring((upP / pxNow - 1) * 100, "#.##") + "%"
+    string rowDn = na(dnP) ? "Next down — none · below every level" : "Next down — " + dnN + " " + str.tostring(dnP, format.mintick) + " · " + str.tostring((dnP / pxNow - 1) * 100, "#.##") + "%"
+    float dUp = na(upP) ? 9.9 : (upP / pxNow - 1)
+    float dDn = na(dnP) ? 9.9 : (1 - dnP / pxNow)
+    string rowRead = na(upP) and na(dnP) ? "No levels yet" : na(upP) ? "Breakout ground — above every session level" : na(dnP) ? "Breakdown ground — below every session level" : dUp <= 0.001 and dDn <= 0.001 ? "Pinned between " + dnN + " and " + upN : dUp <= 0.001 ? "At resistance — " + upN + " right here" : dDn <= 0.001 ? "At support — " + dnN + " right here" : dUp < dDn ? "Mid-range — closer to resistance" : "Mid-range — closer to support"
+    string rowClose = na(lastSess) ? "Last close — no session closed yet" : array.get(names, lastSess) + " close — " + (lastCL >= 0.7 ? "strong · buyers finished on top" : lastCL <= 0.3 ? "weak · sellers finished on top" : "mid-range · no winner")
+    table.cell(hud, 0, 0, rowUp, text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(hud, 0, 1, rowDn, text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(hud, 0, 2, rowRead, text_color = #FFCA28, text_size = size.small, text_halign = text.align_left)
+    table.cell(hud, 0, 3, rowClose, text_color = color.silver, text_size = size.small, text_halign = text.align_left)
