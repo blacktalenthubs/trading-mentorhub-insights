@@ -15,7 +15,8 @@ sLon   = input.session("0300-0930", "London window", group = "Sessions")
 
 // ── Display ─────────────────────────────────────────────────────────────────
 showLabels  = input.bool(true, "Show labels", group = "Display")
-extendRight = input.bool(true, "Extend levels to the right edge", group = "Display")
+extendLeft  = input.bool(true, "Extend levels to the left", group = "Display")
+labelOff    = input.int(15, "Tag offset (bars to the right)", minval = 0, group = "Display")
 lineWidth   = input.int(1, "Line width", minval = 1, maxval = 4, group = "Display")
 
 cNyPm = input.color(color.orange,  "NY-pm color", group = "Display")
@@ -47,22 +48,23 @@ f_sess(string sess, string name, color col) =>
         formL := na
 
     if not na(lastH)
-        exv = extendRight ? extend.right : extend.none
+        exv = extendLeft ? extend.left : extend.none
+        int rx = bar_index + labelOff   // tag anchor, out in the right-hand blank space
         if na(lnH)
-            lnH := line.new(frBar, lastH, bar_index, lastH, color = col, width = lineWidth, extend = exv)
-            lnL := line.new(frBar, lastL, bar_index, lastL, color = col, width = lineWidth, extend = exv)
+            lnH := line.new(frBar, lastH, rx, lastH, color = col, width = lineWidth, extend = exv)
+            lnL := line.new(frBar, lastL, rx, lastL, color = col, width = lineWidth, extend = exv)
         else
-            line.set_xy1(lnH, frBar, lastH), line.set_xy2(lnH, bar_index, lastH), line.set_extend(lnH, exv), line.set_color(lnH, col), line.set_width(lnH, lineWidth)
-            line.set_xy1(lnL, frBar, lastL), line.set_xy2(lnL, bar_index, lastL), line.set_extend(lnL, exv), line.set_color(lnL, col), line.set_width(lnL, lineWidth)
+            line.set_xy1(lnH, frBar, lastH), line.set_xy2(lnH, rx, lastH), line.set_extend(lnH, exv), line.set_color(lnH, col), line.set_width(lnH, lineWidth)
+            line.set_xy1(lnL, frBar, lastL), line.set_xy2(lnL, rx, lastL), line.set_extend(lnL, exv), line.set_color(lnL, col), line.set_width(lnL, lineWidth)
         if showLabels
             string tH = name + " H " + str.tostring(lastH, format.mintick)
             string tL = name + " L " + str.tostring(lastL, format.mintick)
             if na(lbH)
-                lbH := label.new(bar_index, lastH, tH, style = label.style_label_left, color = color.new(col, 88), textcolor = col, size = size.small)
-                lbL := label.new(bar_index, lastL, tL, style = label.style_label_left, color = color.new(col, 88), textcolor = col, size = size.small)
+                lbH := label.new(rx, lastH, tH, style = label.style_label_left, color = color.new(col, 88), textcolor = col, size = size.small)
+                lbL := label.new(rx, lastL, tL, style = label.style_label_left, color = color.new(col, 88), textcolor = col, size = size.small)
             else
-                label.set_xy(lbH, bar_index, lastH), label.set_text(lbH, tH)
-                label.set_xy(lbL, bar_index, lastL), label.set_text(lbL, tL)
+                label.set_xy(lbH, rx, lastH), label.set_text(lbH, tH)
+                label.set_xy(lbL, rx, lastL), label.set_text(lbL, tL)
     0  // explicit, consistent return (side-effect function)
 
 f_sess(sNyPm, "NY-pm",  cNyPm)
