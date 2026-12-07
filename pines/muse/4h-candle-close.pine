@@ -1,4 +1,21 @@
 //@version=6
+// 4h-candle-close v2026.12.06.1 — THE NY SESSION CANDLE SET (Victor,
+//   2026-12-06, the relay: "using two candles to trade the next
+//   sessions"): the chart now also draws the NY session's own candle —
+//   the RTH session (09:30–16:00 ET) as ONE candle: NY-H, NY-L, NY-C,
+//   plus the PRIOR session's NY-H / NY-L as the ladder. The set freezes
+//   at the 16:00 ET close and stays drawn through the overnight (Asia)
+//   stretch and the next London session, then rolls OFF when the new
+//   pre-RTH candle opens (~08:00 ET) and the London set takes over —
+//   one governing pair at a time, exactly like the lanes. These are the
+//   levels ny_asia_watch.py trades SPY against overnight. VISUAL ONLY:
+//   no signals or alerts on the NY set (the lane fires those). Same
+//   treatment as every level here: lines terminate at their tags, tags
+//   join the fan, role words read off the live close, and a NY level
+//   matching the prior session's same-side level within the confluence
+//   tolerance goes bold with a ★ STRONG tag. Session extremes are
+//   accumulated on the chart's own bars inside the regular-session
+//   window — exact on intraday timeframes.
 // 4h-candle-close v2026.12.04.13 — LINES TERMINATE AT THEIR TAGS + ROLE
 //   LABELS (Victor's word on v.12: "the lines runs too extended. lets
 //   terminate it", pointing at the day-signals proximity script as the good
@@ -160,9 +177,9 @@
 //     • Session = "Chart session" → it follows whatever session the chart is on
 //       (RTH gives 4H bars anchored to the regular-session open instead).
 //   The version is in the indicator title: if the legend doesn't read
-//   v2026.12.04.13, the chart is running an older copy.
+//   v2026.12.06.1, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-candle-close · v2026.12.04.13", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-candle-close · v2026.12.06.1", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 sessMode = input.string("24h (UTC)", "4H grid", options = ["24h (UTC)", "Chart session"], tooltip = "24h (UTC): the 4H candle is anchored to 00:00 UTC (closes at 04:00/08:00/12:00/16:00/20:00/24:00 UTC), regardless of the chart's session — matches the server-side 4H Telegram ping. Chart session: follow the chart's own session (RTH gives regular-session 4H bars).")
 alertsOn = input.bool(true,  "Fire an alert() on each 4H close", tooltip = "ON = emit one alert() the moment a 4H candle closes. Bind ONE alert on this indicator with 'Any alert() call' and point its webhook / notification wherever you want the ping.")
@@ -204,6 +221,16 @@ c_preCl  = input.color(#B0BEC5, "Close", inline = "pre", group = gP)
 stylePre = input.string("dashed", "Style / width", options = ["solid", "dashed", "dotted"], inline = "pre2", group = gP)
 widthPre = input.int(2, "", minval = 1, maxval = 10, inline = "pre2", group = gP)
 showTrend = input.bool(true, "HUD status: RANGE / BREAKING UP / DOWN (vs pre-RTH range)", group = gP, tooltip = "Adds a HUD row reading price against the pre-RTH candle's range: INSIDE it = RANGE (buy the low, sell the top); ABOVE its high = BREAKING UP; BELOW its low = BREAKING DOWN. Tells you which playbook the new candle is setting up.")
+gN = "NY session candle (trades Asia — the relay's next leg)"
+showNy      = input.bool(true, "Mark the NY session candle's HIGH & LOW", group = gN, tooltip = "The just-completed regular session as one candle. Frozen at the 16:00 ET close, drawn through the overnight stretch, and rolled off when the next pre-RTH (London) candle opens. These are the levels the NY -> Asia lane trades SPY against.")
+showNyClose = input.bool(true, "Also mark its CLOSE", group = gN)
+showPriorNy = input.bool(true, "Keep the PRIOR NY session's HIGH & LOW (the ladder)", group = gN, tooltip = "The session before the governing one — its HIGH and LOW are the target ladder on the lane's cards. Visual only, thinner and dotted, like the prior pre-RTH set.")
+nyLabel     = input.bool(true, "Label them", group = gN)
+c_nyHi  = input.color(#FB8C00, "High", inline = "ny", group = gN)
+c_nyLo  = input.color(#7E57C2, "Low",  inline = "ny", group = gN)
+c_nyCl  = input.color(#B0BEC5, "Close", inline = "ny", group = gN)
+styleNy = input.string("solid", "Style / width", options = ["solid", "dashed", "dotted"], inline = "ny2", group = gN)
+widthNy = input.int(2, "", minval = 1, maxval = 10, inline = "ny2", group = gN)
 
 gS = "Level signals — break / reclaim / reject (10m closes)"
 showSig   = input.bool(true, "Fire break / reclaim / reject signals", group = gS, tooltip = "On each completed 10-MINUTE close, against the pre H, pre L and RTH open levels: LONG when a close breaks or reclaims ABOVE a level; SHORT when a candle rejects a level (wick above, closes back below) or loses it. One per level per cooldown — no flood per line.")
@@ -339,6 +366,96 @@ if showPre and newPre and not na(h4p) and not na(l4p)
         preLoLb := label.new(bar_index, l4p, f_lvlTag("PRE-L", l4p), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(c_preLo, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
         if showPreClose and not na(c4p)
             preClLb := label.new(bar_index, c4p, f_lvlTag("PRE-C", c4p), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(c_preCl, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
+// ── NY session candle (the relay's Asia leg) ────────────────────────
+// The regular session accumulated on the chart's own bars inside the
+// rthSess window: at the first bar after the session ends, the finished
+// session freezes as NY-H / NY-L / NY-C and the set we roll FROM becomes
+// the PRIOR ladder (HIGH & LOW only). The frozen set stays drawn until
+// the new pre-RTH candle opens (newPre, ~08:00 ET), when the London set
+// takes the chart back and every NY drawing is deleted.
+var float sesH = na
+var float sesL = na
+var float nyHiY = na
+var float nyLoY = na
+var float nyClY = na
+var float pNyHiY = na
+var float pNyLoY = na
+var line  nyHiLn = na
+var line  nyLoLn = na
+var line  nyClLn = na
+var label nyHiLb = na
+var label nyLoLb = na
+var label nyClLb = na
+var line  pNyHiLn = na
+var line  pNyLoLn = na
+var label pNyHiLb = na
+var label pNyLoLb = na
+if inRth
+    sesH := na(sesH) ? high : math.max(sesH, high)
+    sesL := na(sesL) ? low : math.min(sesL, low)
+bool nyFreeze = not inRth and inRth[1] and not na(sesH) and not na(sesL)
+if nyFreeze
+    if showNy and showPriorNy and not na(nyHiY) and not na(nyLoY)
+        line.delete(pNyHiLn)
+        line.delete(pNyLoLn)
+        label.delete(pNyHiLb)
+        label.delete(pNyLoLb)
+        pNyHiY := nyHiY
+        pNyLoY := nyLoY
+        pNyHiLn := line.new(bar_index - 1, pNyHiY, bar_index, pNyHiY, xloc = xloc.bar_index, extend = extend.left, color = color.new(c_nyHi, 30), width = widthPrior, style = f_lstyle(stylePrior))
+        pNyLoLn := line.new(bar_index - 1, pNyLoY, bar_index, pNyLoY, xloc = xloc.bar_index, extend = extend.left, color = color.new(c_nyLo, 30), width = widthPrior, style = f_lstyle(stylePrior))
+        if nyLabel
+            pNyHiLb := label.new(bar_index, pNyHiY, f_lvlTag("PRIOR NY-H", pNyHiY), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(c_nyHi, 45), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
+            pNyLoLb := label.new(bar_index, pNyLoY, f_lvlTag("PRIOR NY-L", pNyLoY), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(c_nyLo, 45), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
+    nyHiY := sesH
+    nyLoY := sesL
+    nyClY := close[1]
+    sesH := na
+    sesL := na
+    if showNy
+        line.delete(nyHiLn)
+        line.delete(nyLoLn)
+        line.delete(nyClLn)
+        label.delete(nyHiLb)
+        label.delete(nyLoLb)
+        label.delete(nyClLb)
+        nyHiLn := line.new(bar_index - 1, nyHiY, bar_index, nyHiY, xloc = xloc.bar_index, extend = extend.left, color = c_nyHi, width = widthNy, style = f_lstyle(styleNy))
+        nyLoLn := line.new(bar_index - 1, nyLoY, bar_index, nyLoY, xloc = xloc.bar_index, extend = extend.left, color = c_nyLo, width = widthNy, style = f_lstyle(styleNy))
+        if showNyClose and not na(nyClY)
+            nyClLn := line.new(bar_index - 1, nyClY, bar_index, nyClY, xloc = xloc.bar_index, extend = extend.left, color = c_nyCl, width = widthNy, style = f_lstyle(styleNy))
+        if nyLabel
+            nyHiLb := label.new(bar_index, nyHiY, f_lvlTag("NY-H", nyHiY), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(c_nyHi, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
+            nyLoLb := label.new(bar_index, nyLoY, f_lvlTag("NY-L", nyLoY), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(c_nyLo, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
+            if showNyClose and not na(nyClY)
+                nyClLb := label.new(bar_index, nyClY, f_lvlTag("NY-C", nyClY), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(c_nyCl, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
+if newPre
+    // the London set takes over — the NY set rolls off
+    line.delete(nyHiLn)
+    line.delete(nyLoLn)
+    line.delete(nyClLn)
+    label.delete(nyHiLb)
+    label.delete(nyLoLb)
+    label.delete(nyClLb)
+    line.delete(pNyHiLn)
+    line.delete(pNyLoLn)
+    label.delete(pNyHiLb)
+    label.delete(pNyLoLb)
+    nyHiLn := na
+    nyLoLn := na
+    nyClLn := na
+    nyHiLb := na
+    nyLoLb := na
+    nyClLb := na
+    pNyHiLn := na
+    pNyLoLn := na
+    pNyHiLb := na
+    pNyLoLb := na
+    nyHiY := na
+    nyLoY := na
+    nyClY := na
+    pNyHiY := na
+    pNyLoY := na
+
 // TERMINATE each line at its own tag (v.13): every line's right end sits at
 // its tag's x — tagX bars past the last bar, fanned further right when
 // levels sit close together — and the tag is pinned to that same point, so
@@ -359,6 +476,21 @@ if not na(priorHiLn) or not na(priorHiLb)
     xoPHi := f_tagx(priorHiY, taggedY)
 if not na(priorLoLn) or not na(priorLoLb)
     xoPLo := f_tagx(priorLoY, taggedY)
+int xoNyHi = na
+int xoNyCl = na
+int xoNyLo = na
+int xoPNyHi = na
+int xoPNyLo = na
+if not na(nyHiLn) or not na(nyHiLb)
+    xoNyHi := f_tagx(nyHiY, taggedY)
+if not na(nyClLn) or not na(nyClLb)
+    xoNyCl := f_tagx(nyClY, taggedY)
+if not na(nyLoLn) or not na(nyLoLb)
+    xoNyLo := f_tagx(nyLoY, taggedY)
+if not na(pNyHiLn) or not na(pNyHiLb)
+    xoPNyHi := f_tagx(pNyHiY, taggedY)
+if not na(pNyLoLn) or not na(pNyLoLb)
+    xoPNyLo := f_tagx(pNyLoY, taggedY)
 if not na(preHiLn)
     line.set_x2(preHiLn, bar_index + xoHi)
 if not na(preLoLn)
@@ -379,6 +511,26 @@ if not na(priorHiLb)
     label.set_xy(priorHiLb, bar_index + xoPHi, priorHiY)
 if not na(priorLoLb)
     label.set_xy(priorLoLb, bar_index + xoPLo, priorLoY)
+if not na(nyHiLn)
+    line.set_x2(nyHiLn, bar_index + xoNyHi)
+if not na(nyLoLn)
+    line.set_x2(nyLoLn, bar_index + xoNyLo)
+if not na(nyClLn)
+    line.set_x2(nyClLn, bar_index + xoNyCl)
+if not na(nyHiLb)
+    label.set_xy(nyHiLb, bar_index + xoNyHi, nyHiY)
+if not na(nyLoLb)
+    label.set_xy(nyLoLb, bar_index + xoNyLo, nyLoY)
+if not na(nyClLb)
+    label.set_xy(nyClLb, bar_index + xoNyCl, nyClY)
+if not na(pNyHiLn)
+    line.set_x2(pNyHiLn, bar_index + xoPNyHi)
+if not na(pNyLoLn)
+    line.set_x2(pNyLoLn, bar_index + xoPNyLo)
+if not na(pNyHiLb)
+    label.set_xy(pNyHiLb, bar_index + xoPNyHi, pNyHiY)
+if not na(pNyLoLb)
+    label.set_xy(pNyLoLb, bar_index + xoPNyLo, pNyLoY)
 
 // ── Confluence — a current level matching the prior candle's same-side level ──
 // Two ranges sharing an edge = a strong level. Flag it three ways: the current
@@ -402,6 +554,24 @@ if not na(priorHiLb)
     label.set_text(priorHiLb, f_lvlTag("PRIOR PRE-H", priorHiY))
 if not na(priorLoLb)
     label.set_text(priorLoLb, f_lvlTag("PRIOR PRE-L", priorLoY))
+// NY confluence — the governing session's edge matching the prior
+// session's same-side edge, flagged the same way as the pre set.
+bool confNyHi = showPriorNy and not na(nyHiY) and not na(pNyHiY) and pNyHiY != 0 and math.abs(nyHiY - pNyHiY) / pNyHiY * 100.0 <= confTol
+bool confNyLo = showPriorNy and not na(nyLoY) and not na(pNyLoY) and pNyLoY != 0 and math.abs(nyLoY - pNyLoY) / pNyLoY * 100.0 <= confTol
+if not na(nyHiLn)
+    line.set_width(nyHiLn, confNyHi ? widthNy + 1 : widthNy)
+if not na(nyLoLn)
+    line.set_width(nyLoLn, confNyLo ? widthNy + 1 : widthNy)
+if not na(nyHiLb)
+    label.set_text(nyHiLb, f_lvlTag("NY-H", nyHiY) + (confNyHi ? " ★ STRONG" : ""))
+if not na(nyLoLb)
+    label.set_text(nyLoLb, f_lvlTag("NY-L", nyLoY) + (confNyLo ? " ★ STRONG" : ""))
+if not na(nyClLb)
+    label.set_text(nyClLb, f_lvlTag("NY-C", nyClY))
+if not na(pNyHiLb)
+    label.set_text(pNyHiLb, f_lvlTag("PRIOR NY-H", pNyHiY))
+if not na(pNyLoLb)
+    label.set_text(pNyLoLb, f_lvlTag("PRIOR NY-L", pNyLoY))
 string confTxt = confHi and confLo ? "★ STRONG — pre H & pre L match prior" : confHi ? "★ STRONG — pre H matches prior pre H" : confLo ? "★ STRONG — pre L matches prior pre L" : ""
 
 // ── Level signals — break / reclaim / reject on 10-minute closes ────
