@@ -1,5 +1,5 @@
 //@version=6
-// session-candles v2026.12.07.3 — THE SESSION CANDLES (Victor,
+// session-candles v2026.12.07.4 — THE SESSION CANDLES (Victor,
 //   2026-12-07 11:24 CT: "give me a pine that capture the low and
 //   high/close of most recent NY, London, Asia sessions based on
 //   4h charts. NY seems to have pm and am"; 11:29 CT: "use prior
@@ -8,10 +8,12 @@
 //   confluence we merge so its neater" — levels inside the
 //   confluence band merge into ONE line with a combined tag, the
 //   house format: host name + price, guests joined with " + ",
-//   a " ·×N" member count, the merged line drawn thicker): on
-//   the 4H grid the New York day is TWO candles, so this Pine
-//   tracks FOUR sessions and draws, for the most recent CLOSED
-//   one of each, its HIGH, LOW and CLOSE as lines with tags,
+//   a " ·×N" member count, the merged line drawn thicker;
+//   11:37 CT: "add pdl and pdh" — the prior day's high and low
+//   join the level set and merge the same way): on the 4H grid
+//   the New York day is TWO candles, so this Pine tracks FOUR
+//   sessions and draws, for the most recent CLOSED one of each,
+//   its HIGH, LOW and CLOSE as lines with tags, plus PDH/PDL,
 //   plus a table with all the numbers. Windows (America/New_York,
 //   all editable in settings, aligned to the 4H grid):
 //     London  04:00–08:00 ET — the pre-RTH candle
@@ -25,7 +27,7 @@
 //   chart the windows do not exist intrabar and nothing forms.
 //   Lines extend left and terminate at their tags, the house
 //   treatment; close lines are dotted and faded.
-indicator("Session Candles — NY / London / Asia · v2026.12.07.3", shorttitle = "Sessions", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("Session Candles — NY / London / Asia · v2026.12.07.4", shorttitle = "Sessions", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 gS = "Sessions"
 tzIn     = input.string("America/New_York", "Session timezone", group = gS)
@@ -35,6 +37,7 @@ sessPm   = input.session("1200-1600", "New York PM", group = gS)
 sessAsia = input.session("1600-0400", "Asia (overnight)", group = gS)
 gD = "Display"
 showClose = input.bool(true, "Draw each session's CLOSE line", group = gD)
+showPD    = input.bool(true, "Draw PDH / PDL (prior day high / low)", group = gD)
 showConf  = input.bool(true, "Merge lines that sit on top of each other (confluence)", group = gD)
 confBand  = input.float(0.15, "  Confluence band %", minval = 0.01, maxval = 2, step = 0.01, group = gD) / 100.0
 showHud   = input.bool(true, "Show the numbers table", group = gD)
@@ -46,6 +49,8 @@ cLon  = input.color(#42A5F5, "London colour", inline = "c1", group = gD)
 cAm   = input.color(#FB8C00, "NY AM colour", inline = "c1", group = gD)
 cPm   = input.color(#7E57C2, "NY PM colour", inline = "c2", group = gD)
 cAsia = input.color(#009688, "Asia colour", inline = "c2", group = gD)
+cPdh  = input.color(#EF5350, "PDH colour", inline = "c3", group = gD)
+cPdl  = input.color(#26A69A, "PDL colour", inline = "c3", group = gD)
 
 f_lblsize(string s) => s == "Small" ? size.small : s == "Normal" ? size.normal : size.tiny
 // Tag fan (the 4h-candle-close pattern): count tags already placed
@@ -67,6 +72,10 @@ bool inAm   = not na(time(timeframe.period, sessAm, tzIn))
 bool inPm   = not na(time(timeframe.period, sessPm, tzIn))
 bool inAsia = not na(time(timeframe.period, sessAsia, tzIn))
 inArr = array.from(inLon, inAm, inPm, inAsia)
+
+// Prior day high / low (the settled [1] + lookahead_on daily fetch)
+float pdh = request.security(syminfo.tickerid, "D", high[1], lookahead = barmerge.lookahead_on)
+float pdl = request.security(syminfo.tickerid, "D", low[1], lookahead = barmerge.lookahead_on)
 
 // ── Accumulate each session on the chart's bars; freeze at its end ──
 var float[] formH   = array.new_float(4, na)
@@ -94,8 +103,8 @@ for s = 0 to 3
         array.set(formL, s, na)
     array.set(wasIn, s, inS)
 
-// ── Drawing: the most recent CLOSED session of each kind, with ──
-// levels inside the confluence band merged into one line + tag.
+// ── Drawing: the most recent CLOSED session of each kind + PDH/PDL,
+// with levels inside the confluence band merged into one line + tag.
 float[]  lvP   = array.new_float()
 string[] lvN   = array.new_string()
 color[]  lvC   = array.new_color()
@@ -111,6 +120,19 @@ for s = 0 to 3
                 array.push(lvC, k == 2 ? color.new(array.get(cols, s), 35) : array.get(cols, s))
                 array.push(lvW, k == 2 ? 1 : 2)
                 array.push(lvDot, k == 2)
+if showPD
+    if not na(pdh)
+        array.push(lvP, pdh)
+        array.push(lvN, "PDH")
+        array.push(lvC, cPdh)
+        array.push(lvW, 2)
+        array.push(lvDot, false)
+    if not na(pdl)
+        array.push(lvP, pdl)
+        array.push(lvN, "PDL")
+        array.push(lvC, cPdl)
+        array.push(lvW, 2)
+        array.push(lvDot, false)
 // sort the levels ascending (selection sort over the parallel lists)
 int nLv = array.size(lvP)
 if nLv > 1
@@ -135,8 +157,8 @@ if nLv > 1
             bool td = array.get(lvDot, a)
             array.set(lvDot, a, array.get(lvDot, mn))
             array.set(lvDot, mn, td)
-var line[]  dLn = array.new_line(12, na)
-var label[] dLb = array.new_label(12, na)
+var line[]  dLn = array.new_line(14, na)
+var label[] dLb = array.new_label(14, na)
 float[] taggedY = array.new_float()
 int slot = 0
 int i = 0
@@ -185,7 +207,7 @@ while i < nLv
         label.set_color(lb, color.new(lc, 15))
     slot += 1
     i := j + 1
-for q = slot to 11
+for q = slot to 13
     line ln2 = array.get(dLn, q)
     if not na(ln2)
         line.delete(ln2)
@@ -196,7 +218,7 @@ for q = slot to 11
         array.set(dLb, q, na)
 
 // ── The numbers table: most recent CLOSED session of each kind ──
-var table hud = showHud ? table.new(position.top_right, 4, 5, bgcolor = color.new(#0d1318, 5), frame_color = color.new(color.gray, 60), frame_width = 1, border_color = color.new(color.gray, 85), border_width = 1) : na
+var table hud = showHud ? table.new(position.top_right, 4, 7, bgcolor = color.new(#0d1318, 5), frame_color = color.new(color.gray, 60), frame_width = 1, border_color = color.new(color.gray, 85), border_width = 1) : na
 if showHud and barstate.islast
     table.cell(hud, 0, 0, "Session", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
     table.cell(hud, 1, 0, "High", text_color = color.silver, text_size = size.small, text_halign = text.align_right)
@@ -210,3 +232,11 @@ if showHud and barstate.islast
         table.cell(hud, 1, s + 1, na(vH) ? "—" : str.tostring(vH, format.mintick), text_color = color.white, text_size = size.small, text_halign = text.align_right)
         table.cell(hud, 2, s + 1, na(vL) ? "—" : str.tostring(vL, format.mintick), text_color = color.white, text_size = size.small, text_halign = text.align_right)
         table.cell(hud, 3, s + 1, na(vC) ? "—" : str.tostring(vC, format.mintick), text_color = color.white, text_size = size.small, text_halign = text.align_right)
+    table.cell(hud, 0, 5, "PDH", text_color = cPdh, text_size = size.small, text_halign = text.align_left)
+    table.cell(hud, 1, 5, na(pdh) ? "—" : str.tostring(pdh, format.mintick), text_color = color.white, text_size = size.small, text_halign = text.align_right)
+    table.cell(hud, 2, 5, "—", text_color = color.white, text_size = size.small, text_halign = text.align_right)
+    table.cell(hud, 3, 5, "—", text_color = color.white, text_size = size.small, text_halign = text.align_right)
+    table.cell(hud, 0, 6, "PDL", text_color = cPdl, text_size = size.small, text_halign = text.align_left)
+    table.cell(hud, 1, 6, "—", text_color = color.white, text_size = size.small, text_halign = text.align_right)
+    table.cell(hud, 2, 6, na(pdl) ? "—" : str.tostring(pdl, format.mintick), text_color = color.white, text_size = size.small, text_halign = text.align_right)
+    table.cell(hud, 3, 6, "—", text_color = color.white, text_size = size.small, text_halign = text.align_right)
