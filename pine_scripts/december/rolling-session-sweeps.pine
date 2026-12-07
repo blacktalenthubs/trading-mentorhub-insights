@@ -1,56 +1,51 @@
 //@version=6
-// Rolling Session Sweeps v2026.12.06.2 (Victor, 2026-12-06): the "capture one
-// session's candle to trade the NEXT session" pattern — his original 4h-candle-
-// close captured the LONDON (pre-RTH) candle to trade NY; this rolls that same
-// pattern through all three sessions:
-//     trading NY     → governed by the LONDON candle
-//     trading ASIA   → governed by the NY candle
-//     trading LONDON → governed by the ASIA candle
+// Rolling Session Sweeps v2026.12.06.3 (Victor, 2026-12-06): the "capture one
+// session's candle to trade the NEXT session" pattern rolled through the sessions.
 //
-// v.2 — SAME-TYPE LADDER (Victor: "two ny candles most recent but we only mark
-//   one — the original had TWO London candles"). The original showed the pre-RTH
-//   London candle AND the prior day's pre-RTH London candle — a current + prior
-//   pair of the SAME session type. v.1 paired the governing candle with the
-//   wrong neighbour (the immediately preceding DIFFERENT session: NY + London),
-//   so only one NY showed. Now each session type keeps its last TWO completed
-//   candles, and the current session draws BOTH candles of its governing type —
-//   e.g. Asia draws THIS NY session's candle and the PREVIOUS NY session's candle.
+// v.3 — NY SPLIT INTO am/pm (Victor: "NY am + NY pm separately — Asia sees BOTH").
+//   NY is the one session his killzone tool splits (NY-am / NY-pm); London and
+//   Asia are single. So NY is recorded as TWO candles and ASIA draws BOTH of them.
+//   The governing candles for the session being traded now:
+//       trading ASIA   → NY-am  +  NY-pm      (today's two NY sub-candles)
+//       trading LONDON → Asia   +  prior Asia (same-type ladder)
+//       trading NY     → London +  prior London (same-type ladder — the original)
+//   NY-am and NY-pm are their own session-window inputs — set them to your exact
+//   killzone windows. While NY itself is being traded (am OR pm) it still trades
+//   the London candle; the am/pm split only governs what ASIA sees.
 //
-// Each session is ONE candle: its full range (H/L) accumulated while it runs, and
-// its close at the session's end — not the chart's 4H sub-bars (NY-am / NY-pm are
-// your killzone labels, not this). When a session ends its candle freezes into
-// that type's history. The session being traded now draws its governing type's
-// two most recent candles as lines and marks its own 15-minute CLOSE sweeps
-// through them (▲ close above a line / ▼ close below). Only the current session's
-// sweeps show: they clear when the governing candle rolls (a new session begins)
-// and after any multi-hour gap (the weekend / a halt). Session windows are inputs
-// (ET defaults) — match them to your killzones. VISUAL ONLY: no alerts/signals.
+//   Each candle is a session's full range (H/L) accumulated while its window runs,
+//   with its close at the window's end. A sweep is a 15-minute CLOSE crossing one
+//   of the governing lines (▲ close above / ▼ close below). Only the current
+//   session's sweeps show: they clear when the governing set rolls (a new session
+//   begins — NOT between NY-am and NY-pm) and after any multi-hour gap (weekend /
+//   halt). Session windows are inputs (ET defaults). VISUAL ONLY: no alerts.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("Rolling Session Sweeps v2026.12.06.2", shorttitle = "Rolling Sweeps v2", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("Rolling Session Sweeps v2026.12.06.3", shorttitle = "Rolling Sweeps v3", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
-// ── Sessions (each session's candle trades the NEXT session) ──
+// ── Session windows (each session's candle trades the NEXT session) ──
 gS = "Sessions (ET)"
-tz    = input.string("America/New_York", "Session timezone", group = gS)
-sAsia = input.session("1800-0300", "Asia session",   group = gS, tooltip = "The Asia session window. Its candle governs the LONDON session. Default ET 18:00–03:00 — set it to match your killzones.")
-sLon  = input.session("0300-0930", "London session", group = gS, tooltip = "Its candle governs the NY session. Default ET 03:00–09:30.")
-sNy   = input.session("0930-1600", "NY session",      group = gS, tooltip = "The regular session. Its candle governs the ASIA session. Default ET 09:30–16:00.")
+tz     = input.string("America/New_York", "Session timezone", group = gS)
+sAsia  = input.session("1800-0300", "Asia session",    group = gS, tooltip = "Its candle governs the LONDON session. Default ET 18:00–03:00 — match your killzone.")
+sLon   = input.session("0300-0930", "London session",  group = gS, tooltip = "Its candle governs the NY session. Default ET 03:00–09:30.")
+sNyAm  = input.session("0930-1230", "NY-am session",   group = gS, tooltip = "NY morning. Together with NY-pm it governs the ASIA session. Default ET 09:30–12:30 — set to your NY-am killzone.")
+sNyPm  = input.session("1230-1600", "NY-pm session",   group = gS, tooltip = "NY afternoon. Default ET 12:30–16:00 — set to your NY-pm killzone.")
 
 gL = "Lines & tags"
 showClose = input.bool(true,  "Mark the governing candle's CLOSE", group = gL)
-showPrior = input.bool(true,  "Also draw the PRIOR same-type candle (the ladder)", group = gL, tooltip = "The session BEFORE the governing one OF THE SAME TYPE — e.g. while Asia trades, the current NY candle PLUS the previous NY candle. This is the original's 'two candles' pattern.")
+showPrior = input.bool(true,  "Draw the second governing candle (am/pm partner or prior ladder)", group = gL)
 tagX      = input.int(8, "Tag column — bars right of the last bar", minval = 2, maxval = 40, group = gL)
 lblSize   = input.string("Tiny", "Tag size", options = ["Tiny", "Small", "Normal"], group = gL)
 styleMain = input.string("solid",  "Governing line style", options = ["solid", "dashed", "dotted"], inline = "m", group = gL)
 widthMain = input.int(2, "", minval = 1, maxval = 6, inline = "m", group = gL)
-stylePri  = input.string("dotted", "Prior (ladder) line style", options = ["solid", "dashed", "dotted"], inline = "p", group = gL)
+stylePri  = input.string("dotted", "Ladder line style", options = ["solid", "dashed", "dotted"], inline = "p", group = gL)
 widthPri  = input.int(1, "", minval = 1, maxval = 6, inline = "p", group = gL)
 cHi = input.color(#EF5350, "High",  inline = "c", group = gL)
 cLo = input.color(#26A69A, "Low",   inline = "c", group = gL)
 cCl = input.color(#B0BEC5, "Close", inline = "c", group = gL)
 
 gW = "Sweeps"
-showSweeps = input.bool(true, "Mark 15m close-sweeps of the governing candles", group = gW, tooltip = "A sweep is a completed 15m candle whose CLOSE crosses one of the governing lines (prior 15m close on one side, this close on the other): close ABOVE → ▲ above the candle, close BELOW → ▼ below it. Every crossing is marked.")
-gapHrs     = input.float(6.0, "Clear sweeps after a gap of (hours)", minval = 1.0, group = gW, tooltip = "A gap this many hours or more between consecutive bars starts a fresh stretch and clears the old sweeps — the weekend (~46h) and real pauses trip it; dense 15m bars never do.")
+showSweeps = input.bool(true, "Mark 15m close-sweeps of the governing candles", group = gW, tooltip = "A sweep is a completed 15m candle whose CLOSE crosses a governing line (prior 15m close on one side, this close on the other): close ABOVE → ▲ above the candle, close BELOW → ▼ below it.")
+gapHrs     = input.float(6.0, "Clear sweeps after a gap of (hours)", minval = 1.0, group = gW)
 
 gH = "HUD"
 showHud = input.bool(true, "Show the session HUD", group = gH)
@@ -59,125 +54,167 @@ hudPos  = input.string("Top Right", "HUD position", options = ["Top Right", "Top
 // ── helpers ──
 f_lstyle(string s) => s == "dashed" ? line.style_dashed : s == "dotted" ? line.style_dotted : line.style_solid
 f_lblsize(string s) => s == "Small" ? size.small : s == "Normal" ? size.normal : size.tiny
-f_sname(int i) => i == 1 ? "ASIA" : i == 2 ? "LON" : i == 3 ? "NY" : ""
-// which session type governs (is traded by) a given active session: the one before
-// it in the Asia→London→NY→Asia cycle. Asia trades NY, London trades Asia, NY trades London.
-f_gov(int s) => s == 1 ? 3 : s == 2 ? 1 : s == 3 ? 2 : 0
 f_hudpos(string p) => p == "Top Left" ? position.top_left : p == "Bottom Right" ? position.bottom_right : p == "Bottom Left" ? position.bottom_left : p == "Middle Right" ? position.middle_right : p == "Middle Left" ? position.middle_left : position.top_right
 
-// ── Which session is active now ──
-bool inNy   = not na(time(timeframe.period, sNy,   tz))
-bool inLon  = not na(time(timeframe.period, sLon,  tz))
-bool inAsia = not na(time(timeframe.period, sAsia, tz))
-int sid = inNy ? 3 : inLon ? 2 : inAsia ? 1 : 0   // 0 = between sessions
+// ── Per-session-type candle history (1=Asia, 2=London, 3=NY-am, 4=NY-pm; slot 0 unused).
+//    Each type accumulates its forming candle while its window runs and FREEZES into
+//    last (H/L/C) + prev (H/L) when the window ends. ──
+var float[] formH = array.new_float(5, na)
+var float[] formL = array.new_float(5, na)
+var float[] lastH = array.new_float(5, na)
+var float[] lastL = array.new_float(5, na)
+var float[] lastC = array.new_float(5, na)
+var float[] prevH = array.new_float(5, na)
+var float[] prevL = array.new_float(5, na)
 
-// ── Per-session-type history: each type keeps its forming candle, its last
-//    completed candle (H/L/C) and the one before (prevH/L). Index 1=Asia, 2=London,
-//    3=NY (slot 0 unused). A session freezes into its type's history when it ends. ──
-var float[] formH = array.new_float(4, na)
-var float[] formL = array.new_float(4, na)
-var float[] lastH = array.new_float(4, na)
-var float[] lastL = array.new_float(4, na)
-var float[] lastC = array.new_float(4, na)
-var float[] prevH = array.new_float(4, na)
-var float[] prevL = array.new_float(4, na)
-var int curSid = 0
-if sid != curSid
-    // the session that was running (curSid) just ended — freeze it into its type
-    if curSid != 0 and not na(array.get(formH, curSid))
-        array.set(prevH, curSid, array.get(lastH, curSid))
-        array.set(prevL, curSid, array.get(lastL, curSid))
-        array.set(lastH, curSid, array.get(formH, curSid))
-        array.set(lastL, curSid, array.get(formL, curSid))
-        array.set(lastC, curSid, close[1])
-    // start the new session's forming candle (only if we entered a real session)
-    if sid != 0
-        array.set(formH, sid, high)
-        array.set(formL, sid, low)
-    curSid := sid
-else if sid != 0
-    array.set(formH, sid, na(array.get(formH, sid)) ? high : math.max(array.get(formH, sid), high))
-    array.set(formL, sid, na(array.get(formL, sid)) ? low  : math.min(array.get(formL, sid), low))
+f_rec(bool active, int t) =>
+    if active
+        array.set(formH, t, na(array.get(formH, t)) ? high : math.max(array.get(formH, t), high))
+        array.set(formL, t, na(array.get(formL, t)) ? low  : math.min(array.get(formL, t), low))
+    else if not na(array.get(formH, t))
+        // the window just ended — freeze this session's candle into its history
+        array.set(prevH, t, array.get(lastH, t))
+        array.set(prevL, t, array.get(lastL, t))
+        array.set(lastH, t, array.get(formH, t))
+        array.set(lastL, t, array.get(formL, t))
+        array.set(lastC, t, close[1])
+        array.set(formH, t, na)
+        array.set(formL, t, na)
 
-// ── Governing type = the session this one trades; survives the inter-session gap ──
+bool inAsiaW = not na(time(timeframe.period, sAsia, tz))
+bool inLonW  = not na(time(timeframe.period, sLon,  tz))
+bool inNyAmW = not na(time(timeframe.period, sNyAm, tz))
+bool inNyPmW = not na(time(timeframe.period, sNyPm, tz))
+f_rec(inAsiaW, 1)
+f_rec(inLonW,  2)
+f_rec(inNyAmW, 3)
+f_rec(inNyPmW, 4)
+
+// ── Which session group is being traded now (NY = am OR pm → one group) ──
+bool inNy = inNyAmW or inNyPmW
+int sid = inNy ? 3 : inLonW ? 2 : inAsiaW ? 1 : 0   // 1=Asia, 2=London, 3=NY, 0=between
 var int effSid = 0
 if sid != 0
     effSid := sid
-int g = f_gov(effSid)
-float govH = g != 0 ? array.get(lastH, g) : na
-float govL = g != 0 ? array.get(lastL, g) : na
-float govC = g != 0 ? array.get(lastC, g) : na
-float ladH = g != 0 ? array.get(prevH, g) : na
-float ladL = g != 0 ? array.get(prevL, g) : na
-bool haveGov = not na(govH) and not na(govL)
-// the governing candle rolls when the governing type changes (a new session begins)
-var int prevG = 0
-bool rolled = g != 0 and g != prevG
-if g != 0
-    prevG := g
 
-// ── Draw the governing candle (+ same-type prior ladder); recreate on a roll ──
-var line  lHi = na
-var line  lLo = na
-var line  lCl = na
-var line  lPHi = na
-var line  lPLo = na
-var label bHi = na
-var label bLo = na
-var label bCl = na
-var label bPHi = na
-var label bPLo = na
+// ── Governing candles A (primary) + B (am/pm partner, or prior ladder) ──
+float hiA = na
+float loA = na
+float clA = na
+float hiB = na
+float loB = na
+float clB = na
+string nmA = ""
+string nmB = ""
+if effSid == 1          // ASIA trades NY-am + NY-pm
+    hiA := array.get(lastH, 3)
+    loA := array.get(lastL, 3)
+    clA := array.get(lastC, 3)
+    nmA := "NY-am"
+    hiB := array.get(lastH, 4)
+    loB := array.get(lastL, 4)
+    clB := array.get(lastC, 4)
+    nmB := "NY-pm"
+else if effSid == 2     // LONDON trades Asia + prior Asia
+    hiA := array.get(lastH, 1)
+    loA := array.get(lastL, 1)
+    clA := array.get(lastC, 1)
+    nmA := "ASIA"
+    hiB := array.get(prevH, 1)
+    loB := array.get(prevL, 1)
+    nmB := "prior ASIA"
+else if effSid == 3     // NY trades London + prior London
+    hiA := array.get(lastH, 2)
+    loA := array.get(lastL, 2)
+    clA := array.get(lastC, 2)
+    nmA := "LON"
+    hiB := array.get(prevH, 2)
+    loB := array.get(prevL, 2)
+    nmB := "prior LON"
+bool haveGov = not na(hiA) and not na(loA)
+bool bIsLadder = na(clB)   // B is a faded ladder (H/L only) unless it carries a close (NY-pm)
+// the governing SET rolls when the traded group changes — not between NY-am and NY-pm
+var int prevEff = 0
+bool rolled = effSid != 0 and effSid != prevEff
+if effSid != 0
+    prevEff := effSid
+
+// ── Draw the governing candles; recreate on a roll, retag each bar ──
+var line  laHi = na
+var line  laLo = na
+var line  laCl = na
+var line  lbHi = na
+var line  lbLo = na
+var line  lbCl = na
+var label taHi = na
+var label taLo = na
+var label taCl = na
+var label tbHi = na
+var label tbLo = na
+var label tbCl = na
 if rolled
-    line.delete(lHi)
-    line.delete(lLo)
-    line.delete(lCl)
-    line.delete(lPHi)
-    line.delete(lPLo)
-    label.delete(bHi)
-    label.delete(bLo)
-    label.delete(bCl)
-    label.delete(bPHi)
-    label.delete(bPLo)
-    lHi := na
-    lLo := na
-    lCl := na
-    lPHi := na
-    lPLo := na
+    line.delete(laHi)
+    line.delete(laLo)
+    line.delete(laCl)
+    line.delete(lbHi)
+    line.delete(lbLo)
+    line.delete(lbCl)
+    label.delete(taHi)
+    label.delete(taLo)
+    label.delete(taCl)
+    label.delete(tbHi)
+    label.delete(tbLo)
+    label.delete(tbCl)
+    laHi := na
+    laLo := na
+    laCl := na
+    lbHi := na
+    lbLo := na
+    lbCl := na
+    string bStyle = bIsLadder ? f_lstyle(stylePri) : f_lstyle(styleMain)
+    int bWidth = bIsLadder ? widthPri : widthMain
+    int bFade  = bIsLadder ? 35 : 12
     if haveGov
-        lHi := line.new(bar_index - 1, govH, bar_index, govH, xloc = xloc.bar_index, extend = extend.left, color = cHi, width = widthMain, style = f_lstyle(styleMain))
-        lLo := line.new(bar_index - 1, govL, bar_index, govL, xloc = xloc.bar_index, extend = extend.left, color = cLo, width = widthMain, style = f_lstyle(styleMain))
-        bHi := label.new(bar_index, govH, "", xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 10), textcolor = color.white, size = f_lblsize(lblSize), yloc = yloc.price)
-        bLo := label.new(bar_index, govL, "", xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cLo, 10), textcolor = color.white, size = f_lblsize(lblSize), yloc = yloc.price)
-        if showClose and not na(govC)
-            lCl := line.new(bar_index - 1, govC, bar_index, govC, xloc = xloc.bar_index, extend = extend.left, color = cCl, width = widthMain, style = f_lstyle(styleMain))
-            bCl := label.new(bar_index, govC, "", xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cCl, 10), textcolor = color.white, size = f_lblsize(lblSize), yloc = yloc.price)
-        if showPrior and not na(ladH) and not na(ladL)
-            lPHi := line.new(bar_index - 1, ladH, bar_index, ladH, xloc = xloc.bar_index, extend = extend.left, color = color.new(cHi, 35), width = widthPri, style = f_lstyle(stylePri))
-            lPLo := line.new(bar_index - 1, ladL, bar_index, ladL, xloc = xloc.bar_index, extend = extend.left, color = color.new(cLo, 35), width = widthPri, style = f_lstyle(stylePri))
-            bPHi := label.new(bar_index, ladH, "", xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 45), textcolor = color.white, size = f_lblsize(lblSize), yloc = yloc.price)
-            bPLo := label.new(bar_index, ladL, "", xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cLo, 45), textcolor = color.white, size = f_lblsize(lblSize), yloc = yloc.price)
-// retag + extend to the current bar each bar (lines follow price to the axis)
-gName = f_sname(g)
-if not na(lHi)
-    line.set_x2(lHi, bar_index + tagX)
-    label.set_xy(bHi, bar_index + tagX, govH)
-    label.set_text(bHi, gName + "-H " + str.tostring(govH, format.mintick))
-if not na(lLo)
-    line.set_x2(lLo, bar_index + tagX)
-    label.set_xy(bLo, bar_index + tagX, govL)
-    label.set_text(bLo, gName + "-L " + str.tostring(govL, format.mintick))
-if not na(lCl)
-    line.set_x2(lCl, bar_index + tagX)
-    label.set_xy(bCl, bar_index + tagX, govC)
-    label.set_text(bCl, gName + "-C " + str.tostring(govC, format.mintick))
-if not na(lPHi)
-    line.set_x2(lPHi, bar_index + tagX)
-    label.set_xy(bPHi, bar_index + tagX, ladH)
-    label.set_text(bPHi, "prior " + gName + "-H " + str.tostring(ladH, format.mintick))
-if not na(lPLo)
-    line.set_x2(lPLo, bar_index + tagX)
-    label.set_xy(bPLo, bar_index + tagX, ladL)
-    label.set_text(bPLo, "prior " + gName + "-L " + str.tostring(ladL, format.mintick))
+        laHi := line.new(bar_index - 1, hiA, bar_index, hiA, xloc = xloc.bar_index, extend = extend.left, color = cHi, width = widthMain, style = f_lstyle(styleMain))
+        laLo := line.new(bar_index - 1, loA, bar_index, loA, xloc = xloc.bar_index, extend = extend.left, color = cLo, width = widthMain, style = f_lstyle(styleMain))
+        taHi := label.new(bar_index, hiA, "", xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, 10), textcolor = color.white, size = f_lblsize(lblSize), yloc = yloc.price)
+        taLo := label.new(bar_index, loA, "", xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cLo, 10), textcolor = color.white, size = f_lblsize(lblSize), yloc = yloc.price)
+        if showClose and not na(clA)
+            laCl := line.new(bar_index - 1, clA, bar_index, clA, xloc = xloc.bar_index, extend = extend.left, color = cCl, width = widthMain, style = f_lstyle(styleMain))
+            taCl := label.new(bar_index, clA, "", xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cCl, 10), textcolor = color.white, size = f_lblsize(lblSize), yloc = yloc.price)
+        if showPrior and not na(hiB) and not na(loB)
+            lbHi := line.new(bar_index - 1, hiB, bar_index, hiB, xloc = xloc.bar_index, extend = extend.left, color = color.new(cHi, bFade), width = bWidth, style = bStyle)
+            lbLo := line.new(bar_index - 1, loB, bar_index, loB, xloc = xloc.bar_index, extend = extend.left, color = color.new(cLo, bFade), width = bWidth, style = bStyle)
+            tbHi := label.new(bar_index, hiB, "", xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cHi, bFade + 10), textcolor = color.white, size = f_lblsize(lblSize), yloc = yloc.price)
+            tbLo := label.new(bar_index, loB, "", xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cLo, bFade + 10), textcolor = color.white, size = f_lblsize(lblSize), yloc = yloc.price)
+            if showClose and not na(clB)
+                lbCl := line.new(bar_index - 1, clB, bar_index, clB, xloc = xloc.bar_index, extend = extend.left, color = color.new(cCl, bFade), width = bWidth, style = bStyle)
+                tbCl := label.new(bar_index, clB, "", xloc = xloc.bar_index, style = label.style_label_left, color = color.new(cCl, bFade + 10), textcolor = color.white, size = f_lblsize(lblSize), yloc = yloc.price)
+// retag + extend to the current bar each bar
+if not na(laHi)
+    line.set_x2(laHi, bar_index + tagX)
+    label.set_xy(taHi, bar_index + tagX, hiA)
+    label.set_text(taHi, nmA + "-H " + str.tostring(hiA, format.mintick))
+if not na(laLo)
+    line.set_x2(laLo, bar_index + tagX)
+    label.set_xy(taLo, bar_index + tagX, loA)
+    label.set_text(taLo, nmA + "-L " + str.tostring(loA, format.mintick))
+if not na(laCl)
+    line.set_x2(laCl, bar_index + tagX)
+    label.set_xy(taCl, bar_index + tagX, clA)
+    label.set_text(taCl, nmA + "-C " + str.tostring(clA, format.mintick))
+if not na(lbHi)
+    line.set_x2(lbHi, bar_index + tagX)
+    label.set_xy(tbHi, bar_index + tagX, hiB)
+    label.set_text(tbHi, nmB + "-H " + str.tostring(hiB, format.mintick))
+if not na(lbLo)
+    line.set_x2(lbLo, bar_index + tagX)
+    label.set_xy(tbLo, bar_index + tagX, loB)
+    label.set_text(tbLo, nmB + "-L " + str.tostring(loB, format.mintick))
+if not na(lbCl)
+    line.set_x2(lbCl, bar_index + tagX)
+    label.set_xy(tbCl, bar_index + tagX, clB)
+    label.set_text(tbCl, nmB + "-C " + str.tostring(clB, format.mintick))
 
 // ── Sweeps: the current session's 15m closes through the governing candles ──
 [c15, h15, l15, c15p, tc15] = request.security(ticker.new(syminfo.prefix, syminfo.ticker, session.extended), "15", [close[1], high[1], low[1], close[2], time_close[1]], lookahead = barmerge.lookahead_on)
@@ -185,16 +222,14 @@ bool new15 = not na(tc15) and ta.change(tc15) != 0
 bool bigGap = bar_index > 0 and (time - time[1]) > gapHrs * 3600000.0
 var label[] swQ = array.new_label()
 if rolled or bigGap
-    // governing candle rolled (new session to trade) or a gap started a new stretch —
-    // the prior session's sweeps come off; only the current session carries sweeps
     if array.size(swQ) > 0
         for q = array.size(swQ) - 1 to 0
             label.delete(array.get(swQ, q))
         array.clear(swQ)
 if showSweeps and new15 and sid != 0 and haveGov and not na(c15) and not na(c15p) and not na(h15) and not na(l15)
-    float[] lv = array.from(govH, govL, govC, ladH, ladL)
-    color[] lc = array.from(color.new(cHi, 15), color.new(cLo, 15), color.new(cCl, 15), color.new(cHi, 45), color.new(cLo, 45))
-    for k = 0 to 4
+    float[] lv = array.from(hiA, loA, clA, hiB, loB, clB)
+    color[] lc = array.from(color.new(cHi, 15), color.new(cLo, 15), color.new(cCl, 15), color.new(cHi, 40), color.new(cLo, 40), color.new(cCl, 40))
+    for k = 0 to 5
         float X = array.get(lv, k)
         if not na(X)
             color cc = array.get(lc, k)
@@ -206,11 +241,12 @@ if showSweeps and new15 and sid != 0 and haveGov and not na(c15) and not na(c15p
         label.delete(array.shift(swQ))
 
 // ── HUD: which session is live and which candle(s) it is trading ──
+f_sname(int i) => i == 1 ? "ASIA" : i == 2 ? "LONDON" : i == 3 ? "NY" : ""
 var table hud = table.new(f_hudpos(hudPos), 1, 3, bgcolor = color.new(#0d1318, 5), frame_color = color.new(color.gray, 60), frame_width = 1, border_color = color.new(color.gray, 85), border_width = 1)
 if showHud and barstate.islast
     string nowTxt = sid != 0 ? "SESSION: " + f_sname(sid) : "SESSION: between sessions"
-    string tradeTxt = haveGov ? "trading the " + gName + " candle" + (not na(ladH) ? " (+ prior " + gName + ")" : "") : "waiting for the first session to close"
-    string lvlTxt = haveGov ? gName + "  H " + str.tostring(govH, format.mintick) + " · L " + str.tostring(govL, format.mintick) + (na(govC) ? "" : " · C " + str.tostring(govC, format.mintick)) : ""
+    string tradeTxt = haveGov ? "trading " + nmA + (not na(hiB) ? " + " + nmB : "") : "waiting for the first session to close"
+    string lvlTxt = haveGov ? nmA + "  H " + str.tostring(hiA, format.mintick) + " · L " + str.tostring(loA, format.mintick) : ""
     table.cell(hud, 0, 0, nowTxt,   text_color = color.white,  text_size = size.normal, text_halign = text.align_left)
     table.cell(hud, 0, 1, tradeTxt, text_color = color.silver, text_size = size.small,  text_halign = text.align_left)
     table.cell(hud, 0, 2, lvlTxt,   text_color = color.silver, text_size = size.small,  text_halign = text.align_left)
