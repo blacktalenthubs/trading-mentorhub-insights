@@ -1,0 +1,175 @@
+//@version=6
+// session-candles v2026.12.07.1 — THE SESSION CANDLES (Victor,
+//   2026-12-07 11:24 CT: "give me a pine that capture the low and
+//   high/close of most recent NY, London, Asia sessions based on
+//   4h charts. NY seems to have pm and am"): on the 4H grid the
+//   New York day is TWO candles, so this Pine tracks FOUR
+//   sessions and draws, for the most recent COMPLETED one of
+//   each, its HIGH, LOW and CLOSE as lines with tags — plus the
+//   session forming right now as a dashed live set, and a table
+//   with all the numbers. Windows (America/New_York, all
+//   editable in settings, aligned to the 4H grid):
+//     London  04:00–08:00 ET — the pre-RTH candle
+//     NY AM   08:00–12:00 ET — contains the 09:30 open
+//     NY PM   12:00–16:00 ET — the afternoon candle
+//     Asia    16:00–04:00 ET — the overnight, three 4H candles
+//             aggregated into one session candle
+//   Sessions accumulate on the chart's own bars inside each
+//   window, so they are exact on intraday timeframes (15m, 1H,
+//   4H); on a daily chart the windows do not exist intrabar and
+//   nothing forms. Lines extend left and terminate at their
+//   tags, the house treatment; close lines are dotted and faded.
+indicator("Session Candles — NY / London / Asia · v2026.12.07.1", shorttitle = "Sessions", overlay = true, max_lines_count = 500, max_labels_count = 500)
+
+gS = "Sessions"
+tzIn     = input.string("America/New_York", "Session timezone", group = gS)
+sessLon  = input.session("0400-0800", "London", group = gS)
+sessAm   = input.session("0800-1200", "New York AM", group = gS)
+sessPm   = input.session("1200-1600", "New York PM", group = gS)
+sessAsia = input.session("1600-0400", "Asia (overnight)", group = gS)
+gD = "Display"
+showClose   = input.bool(true, "Draw each session's CLOSE line", group = gD)
+showForming = input.bool(true, "Draw the session forming now (dashed, live)", group = gD)
+showHud     = input.bool(true, "Show the numbers table", group = gD)
+tagX    = input.int(8, "Tag column — bars right of the last bar (each line ends at its tag)", minval = 2, maxval = 40, group = gD)
+lblGap  = input.float(0.5, "Fan tags apart when levels are within ± % of each other", minval = 0.05, maxval = 5, step = 0.05, group = gD) / 100.0
+fanStep = input.int(4, "  Fan step (bars per collision)", minval = 1, maxval = 40, group = gD)
+lvlLblSize = input.string("Tiny", "Tag size", options = ["Tiny", "Small", "Normal"], group = gD)
+cLon  = input.color(#42A5F5, "London colour", inline = "c1", group = gD)
+cAm   = input.color(#FB8C00, "NY AM colour", inline = "c1", group = gD)
+cPm   = input.color(#7E57C2, "NY PM colour", inline = "c2", group = gD)
+cAsia = input.color(#009688, "Asia colour", inline = "c2", group = gD)
+
+f_lblsize(string s) => s == "Small" ? size.small : s == "Normal" ? size.normal : size.tiny
+// Tag fan (the 4h-candle-close pattern): count tags already placed
+// within lblGap of this level; each collision pushes this tag (and
+// its line end) fanStep bars further right, so tags never stack.
+f_tagx(float lvl, float[] tagged) =>
+    _cnt = 0
+    if array.size(tagged) > 0
+        for _k = 0 to array.size(tagged) - 1
+            if math.abs(array.get(tagged, _k) - lvl) / lvl <= lblGap
+                _cnt := _cnt + 1
+    array.push(tagged, lvl)
+    tagX + math.min(_cnt, 6) * fanStep
+
+names = array.from("LONDON", "NY AM", "NY PM", "ASIA")
+cols  = array.from(cLon, cAm, cPm, cAsia)
+bool inLon  = not na(time(timeframe.period, sessLon, tzIn))
+bool inAm   = not na(time(timeframe.period, sessAm, tzIn))
+bool inPm   = not na(time(timeframe.period, sessPm, tzIn))
+bool inAsia = not na(time(timeframe.period, sessAsia, tzIn))
+inArr = array.from(inLon, inAm, inPm, inAsia)
+
+// ── Accumulate each session on the chart's bars; freeze at its end ──
+var float[] formH   = array.new_float(4, na)
+var float[] formL   = array.new_float(4, na)
+var int[]   formBar = array.new_int(4, na)
+var float[] doneH   = array.new_float(4, na)
+var float[] doneL   = array.new_float(4, na)
+var float[] doneC   = array.new_float(4, na)
+var int[]   doneBar = array.new_int(4, na)
+var bool[]  wasIn   = array.new_bool(4, false)
+for s = 0 to 3
+    bool inS = array.get(inArr, s)
+    if inS
+        if not array.get(wasIn, s)
+            array.set(formBar, s, bar_index)
+            array.set(formH, s, high)
+            array.set(formL, s, low)
+        else
+            array.set(formH, s, math.max(array.get(formH, s), high))
+            array.set(formL, s, math.min(array.get(formL, s), low))
+    if not inS and array.get(wasIn, s) and not na(array.get(formH, s))
+        array.set(doneH, s, array.get(formH, s))
+        array.set(doneL, s, array.get(formL, s))
+        array.set(doneC, s, close[1])
+        array.set(doneBar, s, array.get(formBar, s))
+        array.set(formH, s, na)
+        array.set(formL, s, na)
+    array.set(wasIn, s, inS)
+
+// ── Drawing: completed sets (solid) + the forming set (dashed) ──
+var line[]  dLn = array.new_line(12, na)
+var label[] dLb = array.new_label(12, na)
+var line[]  fLn = array.new_line(12, na)
+var label[] fLb = array.new_label(12, na)
+float[] taggedY = array.new_float()
+for s = 0 to 3
+    color sc = array.get(cols, s)
+    string nm = array.get(names, s)
+    bool inS = array.get(inArr, s)
+    for k = 0 to 2
+        int idx = s * 3 + k
+        string suf = k == 0 ? "-H " : k == 1 ? "-L " : "-C "
+        // completed
+        float px = k == 0 ? array.get(doneH, s) : k == 1 ? array.get(doneL, s) : array.get(doneC, s)
+        bool want = not na(px) and (k < 2 or showClose)
+        line ln = array.get(dLn, idx)
+        label lb = array.get(dLb, idx)
+        if want
+            int xo = f_tagx(px, taggedY)
+            color lc = k == 2 ? color.new(sc, 35) : sc
+            if na(ln)
+                array.set(dLn, idx, line.new(array.get(doneBar, s), px, bar_index + xo, px, xloc = xloc.bar_index, extend = extend.left, color = lc, width = k == 2 ? 1 : 2, style = k == 2 ? line.style_dotted : line.style_solid))
+            else
+                line.set_xy1(ln, array.get(doneBar, s), px)
+                line.set_xy2(ln, bar_index + xo, px)
+                line.set_color(ln, lc)
+            string tx = nm + suf + str.tostring(px, format.mintick)
+            if na(lb)
+                array.set(dLb, idx, label.new(bar_index + xo, px, tx, xloc = xloc.bar_index, style = label.style_label_left, color = color.new(lc, 15), textcolor = color.white, size = f_lblsize(lvlLblSize), yloc = yloc.price))
+            else
+                label.set_xy(lb, bar_index + xo, px)
+                label.set_text(lb, tx)
+        else
+            if not na(ln)
+                line.delete(ln)
+                array.set(dLn, idx, na)
+            if not na(lb)
+                label.delete(lb)
+                array.set(dLb, idx, na)
+        // forming (live)
+        float fx = k == 0 ? array.get(formH, s) : k == 1 ? array.get(formL, s) : close
+        bool fWant = showForming and inS and not na(array.get(formH, s))
+        line fl = array.get(fLn, idx)
+        label fb = array.get(fLb, idx)
+        if fWant
+            int xo2 = f_tagx(fx, taggedY)
+            color lc2 = color.new(sc, 20)
+            if na(fl)
+                array.set(fLn, idx, line.new(array.get(formBar, s), fx, bar_index + xo2, fx, xloc = xloc.bar_index, extend = extend.left, color = lc2, width = 1, style = line.style_dashed))
+            else
+                line.set_xy1(fl, array.get(formBar, s), fx)
+                line.set_xy2(fl, bar_index + xo2, fx)
+            string ftx = nm + suf + str.tostring(fx, format.mintick) + " · live"
+            if na(fb)
+                array.set(fLb, idx, label.new(bar_index + xo2, fx, ftx, xloc = xloc.bar_index, style = label.style_label_left, color = color.new(lc2, 30), textcolor = color.white, size = f_lblsize(lvlLblSize), yloc = yloc.price))
+            else
+                label.set_xy(fb, bar_index + xo2, fx)
+                label.set_text(fb, ftx)
+        else
+            if not na(fl)
+                line.delete(fl)
+                array.set(fLn, idx, na)
+            if not na(fb)
+                label.delete(fb)
+                array.set(fLb, idx, na)
+
+// ── The numbers table: most recent completed per session ──
+// (the session forming now shows its live values, marked · live)
+var table hud = showHud ? table.new(position.top_right, 4, 5, bgcolor = color.new(#0d1318, 5), frame_color = color.new(color.gray, 60), frame_width = 1, border_color = color.new(color.gray, 85), border_width = 1) : na
+if showHud and barstate.islast
+    table.cell(hud, 0, 0, "Session", text_color = color.silver, text_size = size.small, text_halign = text.align_left)
+    table.cell(hud, 1, 0, "High", text_color = color.silver, text_size = size.small, text_halign = text.align_right)
+    table.cell(hud, 2, 0, "Low", text_color = color.silver, text_size = size.small, text_halign = text.align_right)
+    table.cell(hud, 3, 0, "Close", text_color = color.silver, text_size = size.small, text_halign = text.align_right)
+    for s = 0 to 3
+        bool inS = array.get(inArr, s)
+        float vH = inS ? array.get(formH, s) : array.get(doneH, s)
+        float vL = inS ? array.get(formL, s) : array.get(doneL, s)
+        float vC = inS ? close : array.get(doneC, s)
+        table.cell(hud, 0, s + 1, array.get(names, s) + (inS ? " · live" : ""), text_color = array.get(cols, s), text_size = size.small, text_halign = text.align_left)
+        table.cell(hud, 1, s + 1, na(vH) ? "—" : str.tostring(vH, format.mintick), text_color = color.white, text_size = size.small, text_halign = text.align_right)
+        table.cell(hud, 2, s + 1, na(vL) ? "—" : str.tostring(vL, format.mintick), text_color = color.white, text_size = size.small, text_halign = text.align_right)
+        table.cell(hud, 3, s + 1, na(vC) ? "—" : str.tostring(vC, format.mintick), text_color = color.white, text_size = size.small, text_halign = text.align_right)
