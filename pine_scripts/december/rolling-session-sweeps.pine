@@ -20,7 +20,11 @@
 //   begins — NOT between NY-am and NY-pm) and after any multi-hour gap (weekend /
 //   halt). Session windows are inputs (ET defaults). VISUAL ONLY: no alerts.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("Rolling Session Sweeps v2026.12.06.3", shorttitle = "Rolling Sweeps v3", overlay = true, max_lines_count = 500, max_labels_count = 500)
+// v.4 — needs an INTRADAY chart: session candles are built from the CHART's bars,
+//   so on a 4H chart the narrow NY-pm window (12:30–16:00) contains no 4H bar and
+//   can't be built, and 15m-close sweeps can't sit on 4H candles. Run it on a 15m
+//   (or lower) chart; a HUD warning shows when the chart timeframe is too coarse.
+indicator("Rolling Session Sweeps v2026.12.06.4", shorttitle = "Rolling Sweeps v4", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 // ── Session windows (each session's candle trades the NEXT session) ──
 gS = "Sessions (ET)"
@@ -243,10 +247,11 @@ if showSweeps and new15 and sid != 0 and haveGov and not na(c15) and not na(c15p
 // ── HUD: which session is live and which candle(s) it is trading ──
 f_sname(int i) => i == 1 ? "ASIA" : i == 2 ? "LONDON" : i == 3 ? "NY" : ""
 var table hud = table.new(f_hudpos(hudPos), 1, 3, bgcolor = color.new(#0d1318, 5), frame_color = color.new(color.gray, 60), frame_width = 1, border_color = color.new(color.gray, 85), border_width = 1)
+bool coarseTf = timeframe.in_seconds() > 900   // > 15m → sessions/sweeps can't resolve
 if showHud and barstate.islast
-    string nowTxt = sid != 0 ? "SESSION: " + f_sname(sid) : "SESSION: between sessions"
+    string nowTxt = coarseTf ? "⚠ USE A 15m OR LOWER CHART" : (sid != 0 ? "SESSION: " + f_sname(sid) : "SESSION: between sessions")
     string tradeTxt = haveGov ? "trading " + nmA + (not na(hiB) ? " + " + nmB : "") : "waiting for the first session to close"
     string lvlTxt = haveGov ? nmA + "  H " + str.tostring(hiA, format.mintick) + " · L " + str.tostring(loA, format.mintick) : ""
-    table.cell(hud, 0, 0, nowTxt,   text_color = color.white,  text_size = size.normal, text_halign = text.align_left)
+    table.cell(hud, 0, 0, nowTxt,   text_color = coarseTf ? color.orange : color.white, text_size = size.normal, text_halign = text.align_left)
     table.cell(hud, 0, 1, tradeTxt, text_color = color.silver, text_size = size.small,  text_halign = text.align_left)
     table.cell(hud, 0, 2, lvlTxt,   text_color = color.silver, text_size = size.small,  text_halign = text.align_left)
