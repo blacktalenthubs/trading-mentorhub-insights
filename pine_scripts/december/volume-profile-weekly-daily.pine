@@ -109,6 +109,7 @@ cSess    = input.color(#90A4AE, "Session-level color", group = gH)
 showHUD  = input.bool(true, "Show daily-bias HUD", group = gH)
 hudNear  = input.float(0.15, "Open 'at' a wall within (%)", minval = 0, step = 0.01, group = gH)
 hudPos   = input.string("top_left", "HUD position", options = ["top_left", "top_right", "bottom_left", "bottom_right"], group = gH)
+sigTF    = input.timeframe("15", "Decision signal candle TF", group = gH, tooltip = "SHORT = a candle of this TF rejects at resistance (wick in, closes back below). LONG = a candle closes back above support (dips in, closes over). Default 15m.")
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 f_lblSize(string s) => s == "tiny" ? size.tiny : s == "small" ? size.small : s == "large" ? size.large : size.normal
@@ -158,6 +159,9 @@ rthTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
 // (Bar-by-bar session tracking latched on 1993's first session because deep history is
 //  served as daily bars where the RTH edge fires only once — "open 43.97" bug.)
 [todayOpen, todayHi, todayLo] = request.security(rthTkr, "D", [open, high, low], lookahead = barmerge.lookahead_off)
+
+// Last COMPLETED signal-TF candle (default 15m) — for the SHORT/LONG decision triggers.
+[sigH, sigL, sigC] = request.security(syminfo.tickerid, sigTF, [high[1], low[1], close[1]], lookahead = barmerge.lookahead_off)
 
 // Build a volume profile from fine sub-bars (h/l/v). Pure: no globals, all via params.
 // Returns [pocPrice, vah, val, hvnPrices[], lvnPrices[]]. Prices na / arrays empty when not enough data.
@@ -385,7 +389,7 @@ var float wPocLvl = na
 var float wVahLvl = na
 var float wValLvl = na
 
-var table hudTbl = table.new(f_pos(hudPos), 2, 5, border_width = 1, frame_width = 1, frame_color = color.new(color.gray, 50))
+var table hudTbl = table.new(f_pos(hudPos), 2, 6, border_width = 1, frame_width = 1, frame_color = color.new(color.gray, 50))
 
 if barstate.islast
     if array.size(vpLn) > 0
@@ -521,6 +525,29 @@ if barstate.islast
         string resTxt = na(resP) ? "—" : resN + " " + str.tostring(resP, format.mintick) + "  (+" + str.tostring(dUp, "0.00") + "%)"
         string supTxt = na(supP) ? "—" : supN + " " + str.tostring(supP, format.mintick) + "  (−" + str.tostring(dDn, "0.00") + "%)"
 
+        // ── Decision triggers off the last completed signal candle (default 15m) ──
+        // SHORT = rejected at resistance (wick in, closed back below). LONG = reclaimed
+        // support (dipped in, closed back above).
+        bool shortTrig = not na(resP) and not na(sigH) and not na(sigC) and sigH >= resP and sigC < resP
+        bool longTrig  = not na(supP) and not na(sigL) and not na(sigC) and sigL <= supP and sigC > supP
+        string decision = "WAIT — no " + str.tostring(sigTF) + " trigger yet"
+        color  dCol = color.new(color.gray, 0)
+        if shortTrig and longTrig
+            decision := "MIXED — both walls tagged; wait for a clean close"
+            dCol := color.new(color.gray, 0)
+        else if shortTrig
+            decision := "SHORT — " + str.tostring(sigTF) + " rejected " + resN + " " + str.tostring(resP, format.mintick)
+            dCol := color.new(color.red, 0)
+        else if longTrig
+            decision := "LONG — " + str.tostring(sigTF) + " closed above " + supN + " " + str.tostring(supP, format.mintick)
+            dCol := color.new(color.green, 0)
+        else if not na(resP) and close > resP
+            decision := "WATCH LONG — above " + resN + "; needs to hold it as support"
+            dCol := color.new(color.green, 35)
+        else if not na(supP) and close < supP
+            decision := "WATCH SHORT — below " + supN + "; needs to hold it as resistance"
+            dCol := color.new(color.red, 35)
+
         table.cell(hudTbl, 0, 0, "TODAY", text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
         table.cell(hudTbl, 1, 0, "open " + str.tostring(todayOpen, format.mintick), text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
         table.cell(hudTbl, 0, 1, "Resistance", text_color = color.white, bgcolor = color.new(color.red, 20), text_size = size.small)
@@ -529,8 +556,10 @@ if barstate.islast
         table.cell(hudTbl, 1, 2, supTxt, text_color = color.white, bgcolor = color.new(color.green, 20), text_size = size.small)
         table.cell(hudTbl, 0, 3, "Bias", text_color = color.white, bgcolor = bCol, text_size = size.small)
         table.cell(hudTbl, 1, 3, bias, text_color = color.white, bgcolor = bCol, text_size = size.small)
-        table.cell(hudTbl, 0, 4, "Now", text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
-        table.cell(hudTbl, 1, 4, str.tostring(close, format.mintick) + (close >= todayOpen ? "  ▲ vs open" : "  ▼ vs open"), text_color = close >= todayOpen ? color.lime : color.red, bgcolor = color.new(color.black, 0), text_size = size.small)
+        table.cell(hudTbl, 0, 4, "Decision", text_color = color.white, bgcolor = dCol, text_size = size.small)
+        table.cell(hudTbl, 1, 4, decision, text_color = color.white, bgcolor = dCol, text_size = size.small)
+        table.cell(hudTbl, 0, 5, "Now", text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
+        table.cell(hudTbl, 1, 5, str.tostring(close, format.mintick) + (close >= todayOpen ? "  ▲ vs open" : "  ▼ vs open"), text_color = close >= todayOpen ? color.lime : color.red, bgcolor = color.new(color.black, 0), text_size = size.small)
 
 // ── Alerts on the WEEKLY key levels (the structural ones) ────────────────────
 alertcondition(not na(wPocLvl) and low <= wPocLvl and high >= wPocLvl, "Price at weekly POC", "{{ticker}} trading at the weekly Volume Profile POC")
