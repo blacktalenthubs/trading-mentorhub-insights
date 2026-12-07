@@ -154,19 +154,10 @@ rthTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
 [pwh, pwl] = request.security(rthTkr, "W", [high[1], low[1]], lookahead = barmerge.lookahead_on)
 [pmh, pml] = request.security(rthTkr, "M", [high[1], low[1]], lookahead = barmerge.lookahead_on)
 
-// Today's RTH open / hi / lo (for the HUD direction read)
-_inRc  = not na(time(timeframe.period, rthSess, rthTz))
-_newRc = _inRc and not _inRc[1]
-var float todayOpen = na
-var float todayHi = na
-var float todayLo = na
-if _newRc
-    todayOpen := open
-    todayHi := high
-    todayLo := low
-else if _inRc
-    todayHi := math.max(todayHi, high)
-    todayLo := math.min(todayLo, low)
+// Today's RTH open / hi / lo — pulled straight from the current REGULAR-session daily bar.
+// (Bar-by-bar session tracking latched on 1993's first session because deep history is
+//  served as daily bars where the RTH edge fires only once — "open 43.97" bug.)
+[todayOpen, todayHi, todayLo] = request.security(rthTkr, "D", [open, high, low], lookahead = barmerge.lookahead_off)
 
 // Build a volume profile from fine sub-bars (h/l/v). Pure: no globals, all via params.
 // Returns [pocPrice, vah, val, hvnPrices[], lvnPrices[]]. Prices na / arrays empty when not enough data.
