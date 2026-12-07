@@ -1,4 +1,17 @@
 //@version=6
+// 4h-candle-close v2026.12.06.4 — NO LIMIT ON SWEEPS (Victor,
+//   2026-12-06 21:29 CT, on the live Asia session: "still
+//   buggy... two sweep happen... ok dont limit the sweep to
+//   1. that seems to be the issue you are having"): he was
+//   right — v.3's one-arrow-per-line cap marked the first
+//   NY-L reclaim and the first NY-C rejection, then swallowed
+//   every later sweep of those lines (NY-L was crossed again
+//   on the dip to 723 and the recovery; NY-C was wicked again
+//   after). The per-line flags and their resets are GONE:
+//   every completed 15m candle that sweeps a governing line
+//   gets its arrow. The label queue cap rises to 200 — that
+//   is only the drawing budget (oldest marks deleted first),
+//   not a sweep limit.
 // 4h-candle-close v2026.12.06.3 — SWEEPS COME FROM THE CURRENT
 //   CANDLE (Victor, 2026-12-06 21:22 CT, on his SPY Asia chart:
 //   "the sweep should come from the current candle we are
@@ -215,7 +228,7 @@
 //   The version is in the indicator title: if the legend doesn't read
 //   v2026.12.06.1, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-candle-close · v2026.12.06.3", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-candle-close · v2026.12.06.4", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 sessMode = input.string("24h (UTC)", "4H grid", options = ["24h (UTC)", "Chart session"], tooltip = "24h (UTC): the 4H candle is anchored to 00:00 UTC (closes at 04:00/08:00/12:00/16:00/20:00/24:00 UTC), regardless of the chart's session — matches the server-side 4H Telegram ping. Chart session: follow the chart's own session (RTH gives regular-session 4H bars).")
 alertsOn = input.bool(true,  "Fire an alert() on each 4H close", tooltip = "ON = emit one alert() the moment a 4H candle closes. Bind ONE alert on this indicator with 'Any alert() call' and point its webhook / notification wherever you want the ping.")
@@ -281,7 +294,7 @@ showLongTags = input.bool(true, "Show LONG tags", group = gS, tooltip = "Draw ma
 showShortTags = input.bool(true, "Show SHORT tags", group = gS, tooltip = "Draw markers for SHORT signals. Same switch as the LONG one, for the short side.")
 
 gW = "Sweeps — the current candle vs the prior session's lines"
-showSweeps = input.bool(true, "Mark 15m sweeps of the governing session's lines", group = gW, tooltip = "The current candle trading the prior session's levels: while the NY set governs (overnight / Asia), sweeps are read against NY-H, NY-L, NY-C and the prior NY-H / NY-L; while the London set governs (the RTH day), against PRE-H, PRE-L, PRE-C and the prior PRE-H / PRE-L. A completed 15-minute candle that wicks through a line and closes back on the other side is a sweep: wick above + close below = \u25bc sweep at the candle high; wick below + close above = \u25b2 sweep at the candle low. ONE arrow per line — the first sweep only.")
+showSweeps = input.bool(true, "Mark 15m sweeps of the governing session's lines", group = gW, tooltip = "The current candle trading the prior session's levels: while the NY set governs (overnight / Asia), sweeps are read against NY-H, NY-L, NY-C and the prior NY-H / NY-L; while the London set governs (the RTH day), against PRE-H, PRE-L, PRE-C and the prior PRE-H / PRE-L. A completed 15-minute candle that wicks through a line and closes back on the other side is a sweep: wick above + close below = \u25bc sweep at the candle high; wick below + close above = \u25b2 sweep at the candle low. Every sweep is marked — no per-line limit.")
 
 // ── Detect the 4H roll ──────────────────────────────────────────────
 // time(tf, session, tz) returns the OPEN time of the tf-bar the current chart
@@ -656,40 +669,29 @@ if showSig and newTen and not na(c10) and not na(c10p) and not na(h10) and not n
                         alert('{"symbol":"' + syminfo.ticker + '","exchange":"' + syminfo.prefix + '","price":"' + str.tostring(entry, format.mintick) + '","rule":"' + rule + '","direction":"' + (lng ? "BUY" : "SHORT") + '","interval":"10","entry":"' + str.tostring(entry, format.mintick) + '","stop":"' + str.tostring(stop, format.mintick) + '","level":"' + nm + '"}', alert.freq_once_per_bar)
 
 // ── Sweeps — the current candle vs the prior session's lines ──
-// (v2026.12.06.3). Only the GOVERNING set is judged: the NY set
+// (v2026.12.06.4). Only the GOVERNING set is judged: the NY set
 // while it is on the chart (16:00 ET freeze -> the ~08:00 ET
 // London roll — the overnight / Asia stretch), the London set
-// while it governs the RTH day. One arrow per line per governing
-// stretch — the first sweep only; a set's flags reset when that
-// set freezes. Fetched completed off the extended ticker, like
-// the 10m signal bars.
+// while it governs the RTH day. EVERY sweep is marked — no
+// per-line limit (Victor, 2026-12-06: the one-arrow cap was
+// swallowing real second and third sweeps of the same line).
+// Fetched completed off the extended ticker, like the 10m bars.
 [c15, h15, l15, tc15] = request.security(extTkr, "15", [close[1], high[1], low[1], time_close[1]], lookahead = barmerge.lookahead_on)
 bool new15 = not na(tc15) and ta.change(tc15) != 0
-var bool[] swDone = array.from(false, false, false, false, false, false, false, false, false, false)
 var label[] swQ = array.new_label()
-if newPre   // the London set just froze — its lines can be swept again
-    for j = 0 to 4
-        array.set(swDone, j, false)
-if nyFreeze   // the NY set just froze — its lines can be swept again
-    for j = 5 to 9
-        array.set(swDone, j, false)
 if showSweeps and new15 and not na(c15) and not na(h15) and not na(l15)
     bool nyGov = not na(nyHiY) and not na(nyLoY)
-    int base = nyGov ? 5 : 0
     float[] lv = nyGov ? array.from(nyHiY, nyLoY, nyClY, pNyHiY, pNyLoY) : array.from(preHiY, preLoY, preClY, priorHiY, priorLoY)
     color[] lc = nyGov ? array.from(color.new(c_nyHi, 15), color.new(c_nyLo, 15), color.new(c_nyCl, 15), color.new(c_nyHi, 45), color.new(c_nyLo, 45)) : array.from(color.new(c_preHi, 15), color.new(c_preLo, 15), color.new(c_preCl, 15), color.new(c_preHi, 45), color.new(c_preLo, 45))
     for k = 0 to 4
-        int i = base + k
         float X = array.get(lv, k)
-        if not na(X) and not array.get(swDone, i)
+        if not na(X)
             color cc = array.get(lc, k)
             if h15 > X and c15 < X
-                array.set(swDone, i, true)
                 array.push(swQ, label.new(bar_index, h15, "▼ sweep", xloc = xloc.bar_index, style = label.style_label_down, color = cc, textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price))
             if l15 < X and c15 > X
-                array.set(swDone, i, true)
                 array.push(swQ, label.new(bar_index, l15, "▲ sweep", xloc = xloc.bar_index, style = label.style_label_up, color = cc, textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price))
-    while array.size(swQ) > 40
+    while array.size(swQ) > 200
         label.delete(array.shift(swQ))
 
 // ── Countdown HUD ───────────────────────────────────────────────────
