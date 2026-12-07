@@ -481,74 +481,80 @@ if barstate.islast
         f_level(vpLn, vpLb, _xL, _xRW, pmh, "PMH", cSess, 1, "solid", tagSize, showTags)
         f_level(vpLn, vpLb, _xL, _xRW, pml, "PML", cSess, 1, "solid", tagSize, showTags)
 
-    // ── Daily-bias HUD: nearest wall to the OPEN across VP + SMA + session levels ──
+    // ── HUD: Bias off the OPEN; Resistance/Support & Decision off PRICE NOW ──
     if showHUD and not na(todayOpen) and array.size(hudP) > 0
+        // nearest wall above/below the OPEN (context) and above/below PRICE NOW (action)
+        float resPo = na
+        string resNo = ""
+        float supPo = na
+        string supNo = ""
         float resP = na
         string resN = ""
         float supP = na
         string supN = ""
         for _i = 0 to array.size(hudP) - 1
             _p = array.get(hudP, _i)
+            string _nm = array.get(hudN, _i)
             if _p > todayOpen
+                if na(resPo) or _p < resPo
+                    resPo := _p
+                    resNo := _nm
+            else if _p < todayOpen
+                if na(supPo) or _p > supPo
+                    supPo := _p
+                    supNo := _nm
+            if _p > close
                 if na(resP) or _p < resP
                     resP := _p
-                    resN := array.get(hudN, _i)
-            else if _p < todayOpen
+                    resN := _nm
+            else if _p < close
                 if na(supP) or _p > supP
                     supP := _p
-                    supN := array.get(hudN, _i)
-        float dUp = not na(resP) ? (resP - todayOpen) / todayOpen * 100.0 : na
-        float dDn = not na(supP) ? (todayOpen - supP) / todayOpen * 100.0 : na
+                    supN := _nm
+        float dUpO = not na(resPo) ? (resPo - todayOpen) / todayOpen * 100.0 : na
+        float dDnO = not na(supPo) ? (todayOpen - supPo) / todayOpen * 100.0 : na
+        float dUp  = not na(resP)  ? (resP - close) / close * 100.0 : na   // from PRICE NOW
+        float dDn  = not na(supP)  ? (close - supP) / close * 100.0 : na
 
-        string bias = "Mid-range — let it pick a side"
+        // Bias = how the day OPENED relative to its walls (context, uses hudNear)
+        string bias = "Opened mid-range — no location at the open"
         color  bCol = color.new(color.gray, 0)
-        bool tappedRes = not na(resP) and not na(todayHi) and todayHi >= resP
-        bool tappedSup = not na(supP) and not na(todayLo) and todayLo <= supP
-        if not na(dUp) and dUp <= hudNear
-            bias := "Opened INTO resistance (" + resN + ") — rejection risk; long only on reclaim"
+        if not na(dUpO) and dUpO <= hudNear
+            bias := "Opened INTO resistance (" + resNo + ")"
             bCol := color.new(color.red, 0)
-        else if not na(dDn) and dDn <= hudNear
-            bias := "Opened ON support (" + supN + ") — dip-buy if it holds"
+        else if not na(dDnO) and dDnO <= hudNear
+            bias := "Opened ON support (" + supNo + ")"
             bCol := color.new(color.green, 0)
-        else if tappedRes and close < todayOpen
-            bias := "Rejected at " + resN + " — sellers control below it"
-            bCol := color.new(color.red, 15)
-        else if tappedSup and close > todayOpen
-            bias := "Held " + supN + " — buyers control above it"
-            bCol := color.new(color.green, 15)
-        else if not na(dUp) and not na(dDn) and dDn > dUp * 1.5
-            bias := "Sitting high — nearer resistance; bias down toward " + supN
+        else if not na(dUpO) and not na(dDnO) and dDnO > dUpO * 1.5
+            bias := "Opened high — nearer resistance (" + resNo + ")"
             bCol := color.new(color.red, 25)
-        else if not na(dUp) and not na(dDn) and dUp > dDn * 1.5
-            bias := "Sitting low — room up; bias up toward " + resN
+        else if not na(dUpO) and not na(dDnO) and dUpO > dDnO * 1.5
+            bias := "Opened low — nearer support (" + supNo + ")"
             bCol := color.new(color.green, 25)
+
+        // Decision = arms when PRICE IS NOW within armPct of a wall (at the open OR after
+        // travelling into one intraday), then confirms on the signal candle.
+        bool atRes = not na(dUp) and dUp <= armPct
+        bool atSup = not na(dDn) and dDn <= armPct
+        bool shortTrig = not na(resP) and not na(sigH) and not na(sigC) and sigH >= resP and sigC < resP
+        bool longTrig  = not na(supP) and not na(sigL) and not na(sigC) and sigL <= supP and sigC > supP
+        string decision = "NO EDGE — between walls; wait for price to reach one"
+        color  dCol = color.new(color.gray, 0)
+        if atRes and shortTrig
+            decision := "SHORT — " + str.tostring(sigTF) + " rejected " + resN
+            dCol := color.new(color.red, 0)
+        else if atSup and longTrig
+            decision := "LONG — " + str.tostring(sigTF) + " closed above " + supN
+            dCol := color.new(color.green, 0)
+        else if atRes
+            decision := "ARMED SHORT — at " + resN + "; wait for the " + str.tostring(sigTF) + " rejection"
+            dCol := color.new(color.red, 40)
+        else if atSup
+            decision := "ARMED LONG — at " + supN + "; wait for the " + str.tostring(sigTF) + " close above"
+            dCol := color.new(color.green, 40)
 
         string resTxt = na(resP) ? "—" : resN + " " + str.tostring(resP, format.mintick) + "  (+" + str.tostring(dUp, "0.00") + "%)"
         string supTxt = na(supP) ? "—" : supN + " " + str.tostring(supP, format.mintick) + "  (−" + str.tostring(dDn, "0.00") + "%)"
-
-        // ── Decision triggers off the last completed signal candle (default 15m) ──
-        // SHORT = rejected at resistance (wick in, closed back below). LONG = reclaimed
-        // support (dipped in, closed back above).
-        bool shortTrig = not na(resP) and not na(sigH) and not na(sigC) and sigH >= resP and sigC < resP
-        bool longTrig  = not na(supP) and not na(sigL) and not na(sigC) and sigL <= supP and sigC > supP
-        // Location gate: only arm a setup if the day OPENED near that wall (no blind
-        // mid-range shorts). atRes = opened within armPct of resistance; atSup = of support.
-        bool atRes = not na(dUp) and dUp <= armPct
-        bool atSup = not na(dDn) and dDn <= armPct
-        string decision = "NO EDGE — opened mid-range; wait for price to reach a wall"
-        color  dCol = color.new(color.gray, 0)
-        if atRes and shortTrig
-            decision := "SHORT — " + str.tostring(sigTF) + " rejected " + resN + " (opened into it)"
-            dCol := color.new(color.red, 0)
-        else if atSup and longTrig
-            decision := "LONG — " + str.tostring(sigTF) + " closed above " + supN + " (opened on it)"
-            dCol := color.new(color.green, 0)
-        else if atRes
-            decision := "ARMED SHORT — opened at " + resN + "; wait for the " + str.tostring(sigTF) + " rejection"
-            dCol := color.new(color.red, 40)
-        else if atSup
-            decision := "ARMED LONG — opened at " + supN + "; wait for the " + str.tostring(sigTF) + " close above"
-            dCol := color.new(color.green, 40)
 
         table.cell(hudTbl, 0, 0, "TODAY", text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
         table.cell(hudTbl, 1, 0, "open " + str.tostring(todayOpen, format.mintick), text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
