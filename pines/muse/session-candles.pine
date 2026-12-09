@@ -1,5 +1,5 @@
 //@version=6
-// session-candles v2026.12.07.6 — THE SESSION CANDLES (Victor,
+// session-candles v2026.12.08.1 — THE SESSION CANDLES (Victor,
 //   2026-12-07 11:24 CT: "give me a pine that capture the low and
 //   high/close of most recent NY, London, Asia sessions based on
 //   4h charts. NY seems to have pm and am"; 11:29 CT: "use prior
@@ -36,7 +36,7 @@
 //   chart the windows do not exist intrabar and nothing forms.
 //   Lines extend left and terminate at their tags, the house
 //   treatment; close lines are dotted and faded.
-indicator("Session Candles — NY / London / Asia · v2026.12.07.6", shorttitle = "Sessions", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("Session Candles — NY / London / Asia · v2026.12.08.1", shorttitle = "Sessions", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 gS = "Sessions"
 tzIn     = input.string("America/New_York", "Session timezone", group = gS)
@@ -261,15 +261,16 @@ while i < nLv
         label.set_color(lb, color.new(lc, 15))
     slot += 1
     i := j + 1
-for q = slot to 13
-    line ln2 = array.get(dLn, q)
-    if not na(ln2)
-        line.delete(ln2)
-        array.set(dLn, q, na)
-    label lb2 = array.get(dLb, q)
-    if not na(lb2)
-        label.delete(lb2)
-        array.set(dLb, q, na)
+for q = 0 to 13
+    if q >= slot
+        line ln2 = array.get(dLn, q)
+        if not na(ln2)
+            line.delete(ln2)
+            array.set(dLn, q, na)
+        label lb2 = array.get(dLb, q)
+        if not na(lb2)
+            label.delete(lb2)
+            array.set(dLb, q, na)
 
 // ── The decision HUD: the next levels and where price sits ──
 // (the raw numbers live on the line tags; the HUD reads the trade)
