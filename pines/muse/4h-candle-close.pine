@@ -1,4 +1,25 @@
 //@version=6
+// 4h-candle-close v2026.12.08.1 — CORE-LEVEL CONFLUENCE IN THE TAGS
+//   + SHORTER LINES THAT END AT THEIR TAGS (Victor, 2026-12-08:
+//   "add pdl/pdh/pwh/pwl/pmh/pml confluence if ever on these 4
+//   lines" — confirmed on this Pine — and "the tags are sitting
+//   in the middle of lines. tags should terminate lines to the
+//   right. lines needs to be shorter as well"). (1) Every drawn
+//   level line now reads the six core levels — PDH / PDL (prior
+//   day), PWH / PWL (prior week), PMH / PML (prior month), fetched
+//   the session-candles way ([1] + lookahead_on) — and when one
+//   sits within the confluence band (new input, default 0.15%) of
+//   a drawn level it NAME-joins that level's tag in the house
+//   format ("PRE-H RESISTANCE 725.64 + PDH ·×2": guests joined
+//   with " + ", a " ·×N" member count with the line itself as
+//   member #1) and the line goes +2 thicker (cap 4), on top of
+//   its own ★ STRONG bolding. Toggle + band in the new "Core
+//   levels" settings group. (2) The level lines no longer extend
+//   left across the whole chart: the extend.left is gone, so each
+//   line is a finite segment from the bar its session rolled to
+//   its tag — the tag terminates the line on the right, nothing
+//   runs past it and nothing runs forever left. Nothing else
+//   changed: same levels, same signals, same sweeps, same HUD.
 // 4h-candle-close v2026.12.06.5 — SWEEPS ONLY ON THE CURRENT
 //   TRADING CANDLES (Victor, 2026-12-06 21:32 CT: "the sweep
 //   should only be seeing on current trading candles not
@@ -237,7 +258,7 @@
 //   The version is in the indicator title: if the legend doesn't read
 //   v2026.12.06.1, the chart is running an older copy.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-candle-close · v2026.12.06.5", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-candle-close · v2026.12.08.1", shorttitle = "4h-close", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 sessMode = input.string("24h (UTC)", "4H grid", options = ["24h (UTC)", "Chart session"], tooltip = "24h (UTC): the 4H candle is anchored to 00:00 UTC (closes at 04:00/08:00/12:00/16:00/20:00/24:00 UTC), regardless of the chart's session — matches the server-side 4H Telegram ping. Chart session: follow the chart's own session (RTH gives regular-session 4H bars).")
 alertsOn = input.bool(true,  "Fire an alert() on each 4H close", tooltip = "ON = emit one alert() the moment a 4H candle closes. Bind ONE alert on this indicator with 'Any alert() call' and point its webhook / notification wherever you want the ping.")
@@ -305,6 +326,10 @@ showShortTags = input.bool(true, "Show SHORT tags", group = gS, tooltip = "Draw 
 gW = "Sweeps — the current candle vs the prior session's lines"
 showSweeps = input.bool(true, "Mark 15m sweeps of the governing session's lines", group = gW, tooltip = "The current candle trading the prior session's levels: while the NY set governs (overnight / Asia), sweeps are read against NY-H, NY-L, NY-C and the prior NY-H / NY-L; while the London set governs (the RTH day), against PRE-H, PRE-L, PRE-C and the prior PRE-H / PRE-L. A completed 15-minute candle that wicks through a line and closes back on the other side is a sweep: wick above + close below = \u25bc sweep at the candle high; wick below + close above = \u25b2 sweep at the candle low. Every sweep is marked — no per-line limit. Only the current governing stretch's sweeps are shown: when the set rolls, the old marks are cleared, so history stays clean.")
 
+gC = "Core levels — confluence in the tags"
+showCore = input.bool(true, "Core levels join a line's tag when they sit on it (PDH / PDL / PWH / PWL / PMH / PML)", group = gC, tooltip = "The house guest treatment (session-candles / prior-week-levels): a core level inside the band of a drawn level only NAME-joins that level's tag — \" + PDH\" — and counts toward the tag's ·×N member count (the drawn line itself is member #1); the line also goes +2 thicker (cap 4). The core levels themselves are never drawn as lines here.")
+coreBand = input.float(0.15, "  Confluence band %", minval = 0.01, maxval = 2, step = 0.01, group = gC) / 100.0
+
 // ── Detect the 4H roll ──────────────────────────────────────────────
 // time(tf, session, tz) returns the OPEN time of the tf-bar the current chart
 // bar belongs to; when it changes, a new 4H bar has opened — i.e. the prior 4H
@@ -314,12 +339,11 @@ is24 = sessMode == "24h (UTC)"
 int t4open = is24 ? time("240", "0000-0000:1234567", "GMT+0") : time("240")
 bool closed4h = not na(t4open) and ta.change(t4open) != 0
 
-// ── Regular-session open LINE ───────────────────────────────────────
-// ONLY the MOST RECENT day's regular-session OPEN PRICE (the 09:30 print), as one
-// FULL-WIDTH horizontal line (extend.both) that cuts through the price, so on a 24h
-// / extended-hours chart you read price against today's RTH open. Its price TAG is
-// pinned to the RIGHT edge (on the line). When a new session opens the previous
-// line+label are DELETED, so exactly one shows at a time. time(period, session, tz)
+// ── Regular-session open PRICE (a level, not a line) ────────────────
+// The MOST RECENT day's regular-session OPEN PRICE (the 09:30 print) is kept
+// as a LEVEL only — no line is drawn for it (the drawn line was removed in
+// v2026.12.04.11). The value feeds the level-signal engine (pre H / pre L /
+// RTH open) and the bull/bear bias read in the HUD. time(period, session, tz)
 // is na outside the window, so the first in-session bar is the RTH open.
 f_lstyle(string s) => s == "dashed" ? line.style_dashed : s == "dotted" ? line.style_dotted : line.style_solid
 f_lblsize(string s) => s == "Small" ? size.small : s == "Normal" ? size.normal : size.tiny
@@ -338,6 +362,43 @@ f_tagx(float lvl, float[] tagged) =>
                 _cnt := _cnt + 1
     array.push(tagged, lvl)
     tagX + math.min(_cnt, 6) * fanStep
+// ── Core levels — PDH / PDL / PWH / PWL / PMH / PML (the session-candles
+// fetch: the prior completed D / W / M high & low, [1] + lookahead_on) ──
+float pdh = request.security(syminfo.tickerid, "D", high[1], lookahead = barmerge.lookahead_on)
+float pdl = request.security(syminfo.tickerid, "D", low[1], lookahead = barmerge.lookahead_on)
+float pwh = request.security(syminfo.tickerid, "W", high[1], lookahead = barmerge.lookahead_on)
+float pwl = request.security(syminfo.tickerid, "W", low[1], lookahead = barmerge.lookahead_on)
+float pmh = request.security(syminfo.tickerid, "M", high[1], lookahead = barmerge.lookahead_on)
+float pml = request.security(syminfo.tickerid, "M", low[1], lookahead = barmerge.lookahead_on)
+// Core guests (the house treatment, from session-candles / prior-week-
+// levels): a core level sitting within the band of a drawn level only
+// NAME-joins that level's tag — " + PDH" — and counts toward the tag's
+// ·×N member count, the drawn line itself counting as member #1.
+// Returns [tag suffix, guest count]; ["", 0] when the toggle is off or
+// the level is na.
+f_guestTxt(float lvl) =>
+    string sfx = ""
+    int cnt = 0
+    if showCore and not na(lvl) and lvl != 0
+        if not na(pdh) and math.abs(pdh - lvl) / lvl <= coreBand
+            sfx += " + PDH"
+            cnt += 1
+        if not na(pdl) and math.abs(pdl - lvl) / lvl <= coreBand
+            sfx += " + PDL"
+            cnt += 1
+        if not na(pwh) and math.abs(pwh - lvl) / lvl <= coreBand
+            sfx += " + PWH"
+            cnt += 1
+        if not na(pwl) and math.abs(pwl - lvl) / lvl <= coreBand
+            sfx += " + PWL"
+            cnt += 1
+        if not na(pmh) and math.abs(pmh - lvl) / lvl <= coreBand
+            sfx += " + PMH"
+            cnt += 1
+        if not na(pml) and math.abs(pml - lvl) / lvl <= coreBand
+            sfx += " + PML"
+            cnt += 1
+    [sfx, cnt]
 // EXTENDED-session ticker (v.8): the level data always comes from the 24h feed,
 // whatever session the CHART is set to — the mirror of the session.regular
 // ticker used for the RTH open below.
@@ -404,8 +465,8 @@ if showPre and newPre and not na(h4p) and not na(l4p)
         label.delete(priorLoLb)
         priorHiY := preHiY
         priorLoY := preLoY
-        priorHiLn := line.new(bar_index - 1, priorHiY, bar_index, priorHiY, xloc = xloc.bar_index, extend = extend.left, color = color.new(c_preHi, 30), width = widthPrior, style = f_lstyle(stylePrior))
-        priorLoLn := line.new(bar_index - 1, priorLoY, bar_index, priorLoY, xloc = xloc.bar_index, extend = extend.left, color = color.new(c_preLo, 30), width = widthPrior, style = f_lstyle(stylePrior))
+        priorHiLn := line.new(bar_index - 1, priorHiY, bar_index, priorHiY, xloc = xloc.bar_index, color = color.new(c_preHi, 30), width = widthPrior, style = f_lstyle(stylePrior))
+        priorLoLn := line.new(bar_index - 1, priorLoY, bar_index, priorLoY, xloc = xloc.bar_index, color = color.new(c_preLo, 30), width = widthPrior, style = f_lstyle(stylePrior))
         if priorLabel
             priorHiLb := label.new(bar_index, priorHiY, f_lvlTag("PRIOR PRE-H", priorHiY), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(c_preHi, 45), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
             priorLoLb := label.new(bar_index, priorLoY, f_lvlTag("PRIOR PRE-L", priorLoY), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(c_preLo, 45), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
@@ -418,10 +479,10 @@ if showPre and newPre and not na(h4p) and not na(l4p)
     preHiY := h4p
     preLoY := l4p
     preClY := c4p
-    preHiLn := line.new(bar_index - 1, h4p, bar_index, h4p, xloc = xloc.bar_index, extend = extend.left, color = c_preHi, width = widthPre, style = f_lstyle(stylePre))
-    preLoLn := line.new(bar_index - 1, l4p, bar_index, l4p, xloc = xloc.bar_index, extend = extend.left, color = c_preLo, width = widthPre, style = f_lstyle(stylePre))
+    preHiLn := line.new(bar_index - 1, h4p, bar_index, h4p, xloc = xloc.bar_index, color = c_preHi, width = widthPre, style = f_lstyle(stylePre))
+    preLoLn := line.new(bar_index - 1, l4p, bar_index, l4p, xloc = xloc.bar_index, color = c_preLo, width = widthPre, style = f_lstyle(stylePre))
     if showPreClose and not na(c4p)
-        preClLn := line.new(bar_index - 1, c4p, bar_index, c4p, xloc = xloc.bar_index, extend = extend.left, color = c_preCl, width = widthPre, style = f_lstyle(stylePre))
+        preClLn := line.new(bar_index - 1, c4p, bar_index, c4p, xloc = xloc.bar_index, color = c_preCl, width = widthPre, style = f_lstyle(stylePre))
     if preLabel
         preHiLb := label.new(bar_index, h4p, f_lvlTag("PRE-H", h4p), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(c_preHi, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
         preLoLb := label.new(bar_index, l4p, f_lvlTag("PRE-L", l4p), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(c_preLo, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
@@ -463,8 +524,8 @@ if nyFreeze
         label.delete(pNyLoLb)
         pNyHiY := nyHiY
         pNyLoY := nyLoY
-        pNyHiLn := line.new(bar_index - 1, pNyHiY, bar_index, pNyHiY, xloc = xloc.bar_index, extend = extend.left, color = color.new(c_nyHi, 30), width = widthPrior, style = f_lstyle(stylePrior))
-        pNyLoLn := line.new(bar_index - 1, pNyLoY, bar_index, pNyLoY, xloc = xloc.bar_index, extend = extend.left, color = color.new(c_nyLo, 30), width = widthPrior, style = f_lstyle(stylePrior))
+        pNyHiLn := line.new(bar_index - 1, pNyHiY, bar_index, pNyHiY, xloc = xloc.bar_index, color = color.new(c_nyHi, 30), width = widthPrior, style = f_lstyle(stylePrior))
+        pNyLoLn := line.new(bar_index - 1, pNyLoY, bar_index, pNyLoY, xloc = xloc.bar_index, color = color.new(c_nyLo, 30), width = widthPrior, style = f_lstyle(stylePrior))
         if nyLabel
             pNyHiLb := label.new(bar_index, pNyHiY, f_lvlTag("PRIOR NY-H", pNyHiY), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(c_nyHi, 45), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
             pNyLoLb := label.new(bar_index, pNyLoY, f_lvlTag("PRIOR NY-L", pNyLoY), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(c_nyLo, 45), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
@@ -480,10 +541,10 @@ if nyFreeze
         label.delete(nyHiLb)
         label.delete(nyLoLb)
         label.delete(nyClLb)
-        nyHiLn := line.new(bar_index - 1, nyHiY, bar_index, nyHiY, xloc = xloc.bar_index, extend = extend.left, color = c_nyHi, width = widthNy, style = f_lstyle(styleNy))
-        nyLoLn := line.new(bar_index - 1, nyLoY, bar_index, nyLoY, xloc = xloc.bar_index, extend = extend.left, color = c_nyLo, width = widthNy, style = f_lstyle(styleNy))
+        nyHiLn := line.new(bar_index - 1, nyHiY, bar_index, nyHiY, xloc = xloc.bar_index, color = c_nyHi, width = widthNy, style = f_lstyle(styleNy))
+        nyLoLn := line.new(bar_index - 1, nyLoY, bar_index, nyLoY, xloc = xloc.bar_index, color = c_nyLo, width = widthNy, style = f_lstyle(styleNy))
         if showNyClose and not na(nyClY)
-            nyClLn := line.new(bar_index - 1, nyClY, bar_index, nyClY, xloc = xloc.bar_index, extend = extend.left, color = c_nyCl, width = widthNy, style = f_lstyle(styleNy))
+            nyClLn := line.new(bar_index - 1, nyClY, bar_index, nyClY, xloc = xloc.bar_index, color = c_nyCl, width = widthNy, style = f_lstyle(styleNy))
         if nyLabel
             nyHiLb := label.new(bar_index, nyHiY, f_lvlTag("NY-H", nyHiY), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(c_nyHi, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
             nyLoLb := label.new(bar_index, nyLoY, f_lvlTag("NY-L", nyLoY), xloc = xloc.bar_index, style = label.style_label_left, color = color.new(c_nyLo, 15), textcolor = color.new(color.white, 0), size = f_lblsize(lvlLblSize), yloc = yloc.price)
@@ -598,41 +659,69 @@ if not na(pNyLoLb)
 // line goes bold, its tag gains "★ STRONG", and the HUD names the match.
 bool confHi = showPriorPre and not na(preHiY) and not na(priorHiY) and priorHiY != 0 and math.abs(preHiY - priorHiY) / priorHiY * 100.0 <= confTol
 bool confLo = showPriorPre and not na(preLoY) and not na(priorLoY) and priorLoY != 0 and math.abs(preLoY - priorLoY) / priorLoY * 100.0 <= confTol
-if not na(preHiLn)
-    line.set_width(preHiLn, confHi ? widthPre + 1 : widthPre)
-if not na(preLoLn)
-    line.set_width(preLoLn, confLo ? widthPre + 1 : widthPre)
-// Tag text, refreshed every bar: name + ROLE (vs the live close) + price,
-// with the confluence star on the current set. One place writes the text so
-// the role word can never go stale as price crosses a line.
-if not na(preHiLb)
-    label.set_text(preHiLb, f_lvlTag("PRE-H", preHiY) + (confHi ? " ★ STRONG" : ""))
-if not na(preLoLb)
-    label.set_text(preLoLb, f_lvlTag("PRE-L", preLoY) + (confLo ? " ★ STRONG" : ""))
-if not na(preClLb)
-    label.set_text(preClLb, f_lvlTag("PRE-C", preClY))
-if not na(priorHiLb)
-    label.set_text(priorHiLb, f_lvlTag("PRIOR PRE-H", priorHiY))
-if not na(priorLoLb)
-    label.set_text(priorLoLb, f_lvlTag("PRIOR PRE-L", priorLoY))
 // NY confluence — the governing session's edge matching the prior
 // session's same-side edge, flagged the same way as the pre set.
 bool confNyHi = showPriorNy and not na(nyHiY) and not na(pNyHiY) and pNyHiY != 0 and math.abs(nyHiY - pNyHiY) / pNyHiY * 100.0 <= confTol
 bool confNyLo = showPriorNy and not na(nyLoY) and not na(pNyLoY) and pNyLoY != 0 and math.abs(nyLoY - pNyLoY) / pNyLoY * 100.0 <= confTol
+// Core guests, computed once per level per bar: the tag suffix (" + PDH")
+// and the guest count behind the ·×N member count and the +2 line width.
+[gfxHi, gctHi]       = f_guestTxt(preHiY)
+[gfxLo, gctLo]       = f_guestTxt(preLoY)
+[gfxCl, gctCl]       = f_guestTxt(preClY)
+[gfxPHi, gctPHi]     = f_guestTxt(priorHiY)
+[gfxPLo, gctPLo]     = f_guestTxt(priorLoY)
+[gfxNyHi, gctNyHi]   = f_guestTxt(nyHiY)
+[gfxNyLo, gctNyLo]   = f_guestTxt(nyLoY)
+[gfxNyCl, gctNyCl]   = f_guestTxt(nyClY)
+[gfxPNyHi, gctPNyHi] = f_guestTxt(pNyHiY)
+[gfxPNyLo, gctPNyLo] = f_guestTxt(pNyLoY)
+// Line widths, refreshed every bar (house rule): the set's base width,
+// +1 when the line carries its own ★ confluence, +2 when a core level
+// joins it — capped at 4.
+if not na(preHiLn)
+    line.set_width(preHiLn, math.min(widthPre + (confHi ? 1 : 0) + (gctHi > 0 ? 2 : 0), 4))
+if not na(preLoLn)
+    line.set_width(preLoLn, math.min(widthPre + (confLo ? 1 : 0) + (gctLo > 0 ? 2 : 0), 4))
+if not na(preClLn)
+    line.set_width(preClLn, math.min(widthPre + (gctCl > 0 ? 2 : 0), 4))
+if not na(priorHiLn)
+    line.set_width(priorHiLn, math.min(widthPrior + (gctPHi > 0 ? 2 : 0), 4))
+if not na(priorLoLn)
+    line.set_width(priorLoLn, math.min(widthPrior + (gctPLo > 0 ? 2 : 0), 4))
 if not na(nyHiLn)
-    line.set_width(nyHiLn, confNyHi ? widthNy + 1 : widthNy)
+    line.set_width(nyHiLn, math.min(widthNy + (confNyHi ? 1 : 0) + (gctNyHi > 0 ? 2 : 0), 4))
 if not na(nyLoLn)
-    line.set_width(nyLoLn, confNyLo ? widthNy + 1 : widthNy)
+    line.set_width(nyLoLn, math.min(widthNy + (confNyLo ? 1 : 0) + (gctNyLo > 0 ? 2 : 0), 4))
+if not na(nyClLn)
+    line.set_width(nyClLn, math.min(widthNy + (gctNyCl > 0 ? 2 : 0), 4))
+if not na(pNyHiLn)
+    line.set_width(pNyHiLn, math.min(widthPrior + (gctPNyHi > 0 ? 2 : 0), 4))
+if not na(pNyLoLn)
+    line.set_width(pNyLoLn, math.min(widthPrior + (gctPNyLo > 0 ? 2 : 0), 4))
+// Tag text, refreshed every bar: name + ROLE (vs the live close) + price,
+// then any core guests and the ·×N member count, with the confluence star
+// on the current set. One place writes the text so the role word can never
+// go stale as price crosses a line.
+if not na(preHiLb)
+    label.set_text(preHiLb, f_lvlTag("PRE-H", preHiY) + gfxHi + (gctHi > 0 ? " ·×" + str.tostring(gctHi + 1) : "") + (confHi ? " ★ STRONG" : ""))
+if not na(preLoLb)
+    label.set_text(preLoLb, f_lvlTag("PRE-L", preLoY) + gfxLo + (gctLo > 0 ? " ·×" + str.tostring(gctLo + 1) : "") + (confLo ? " ★ STRONG" : ""))
+if not na(preClLb)
+    label.set_text(preClLb, f_lvlTag("PRE-C", preClY) + gfxCl + (gctCl > 0 ? " ·×" + str.tostring(gctCl + 1) : ""))
+if not na(priorHiLb)
+    label.set_text(priorHiLb, f_lvlTag("PRIOR PRE-H", priorHiY) + gfxPHi + (gctPHi > 0 ? " ·×" + str.tostring(gctPHi + 1) : ""))
+if not na(priorLoLb)
+    label.set_text(priorLoLb, f_lvlTag("PRIOR PRE-L", priorLoY) + gfxPLo + (gctPLo > 0 ? " ·×" + str.tostring(gctPLo + 1) : ""))
 if not na(nyHiLb)
-    label.set_text(nyHiLb, f_lvlTag("NY-H", nyHiY) + (confNyHi ? " ★ STRONG" : ""))
+    label.set_text(nyHiLb, f_lvlTag("NY-H", nyHiY) + gfxNyHi + (gctNyHi > 0 ? " ·×" + str.tostring(gctNyHi + 1) : "") + (confNyHi ? " ★ STRONG" : ""))
 if not na(nyLoLb)
-    label.set_text(nyLoLb, f_lvlTag("NY-L", nyLoY) + (confNyLo ? " ★ STRONG" : ""))
+    label.set_text(nyLoLb, f_lvlTag("NY-L", nyLoY) + gfxNyLo + (gctNyLo > 0 ? " ·×" + str.tostring(gctNyLo + 1) : "") + (confNyLo ? " ★ STRONG" : ""))
 if not na(nyClLb)
-    label.set_text(nyClLb, f_lvlTag("NY-C", nyClY))
+    label.set_text(nyClLb, f_lvlTag("NY-C", nyClY) + gfxNyCl + (gctNyCl > 0 ? " ·×" + str.tostring(gctNyCl + 1) : ""))
 if not na(pNyHiLb)
-    label.set_text(pNyHiLb, f_lvlTag("PRIOR NY-H", pNyHiY))
+    label.set_text(pNyHiLb, f_lvlTag("PRIOR NY-H", pNyHiY) + gfxPNyHi + (gctPNyHi > 0 ? " ·×" + str.tostring(gctPNyHi + 1) : ""))
 if not na(pNyLoLb)
-    label.set_text(pNyLoLb, f_lvlTag("PRIOR NY-L", pNyLoY))
+    label.set_text(pNyLoLb, f_lvlTag("PRIOR NY-L", pNyLoY) + gfxPNyLo + (gctPNyLo > 0 ? " ·×" + str.tostring(gctPNyLo + 1) : ""))
 string confTxt = confHi and confLo ? "★ STRONG — pre H & pre L match prior" : confHi ? "★ STRONG — pre H matches prior pre H" : confLo ? "★ STRONG — pre L matches prior pre L" : ""
 
 // ── Level signals — break / reclaim / reject on 10-minute closes ────
