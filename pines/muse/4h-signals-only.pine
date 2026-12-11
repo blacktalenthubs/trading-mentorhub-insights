@@ -1,6 +1,13 @@
 //@version=6
-// 4h-signals-only v2026.12.10.1 — version is in the indicator title too: if the chart legend
+// 4h-signals-only v2026.12.10.2 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
+// v2026.12.10.2: TWO DISPLAY TUNES (Victor, 2026-12-10). (1) The frame merge gets its OWN
+//   tolerance — "Merge HIGH/LOW/CLOSE within %", default 0.25% (v2026.12.10.1 merged at the
+//   shared 0.1% confluence tolerance, so a CLOSE a few ticks off the LOW still drew its own
+//   line on top of it). Confluence tagging stays at the settled 0.1%. (2) Lines extend to
+//   the LEFT: every segment now starts "Extend lines to the left (hours)" (default 24)
+//   before the prior candle's open, so the levels run back over the earlier price action
+//   instead of starting at the tracked candle.
 // v2026.12.10.1: SLIM REBUILD (Victor, 2026-12-10: "the only thing i want to see"). The chart
 //   now shows ONLY these lines — nothing else:
 //     • HIGH / LOW / CLOSE of the most recent COMPLETED 4H candle (extended-hours series,
@@ -27,7 +34,8 @@
 //     a break or a reclaim at the line decides, and the same line can produce either side.
 //   • CONFLUENCE: when a frame line sits within 0.1% of PDH / PDL / PWH / PWL, the tag says
 //     so — "HIGH 1728.46 + PWH". Toggle in the settings.
-//   • MERGED LINES: when the candle's own values coincide within 0.1% — the close at the
+//   • MERGED LINES: when the candle's own values coincide within the merge setting
+//     (default 0.25%) — the close at the
 //     low, say — only ONE line is drawn, tagged with both names: "LOW + CLOSE 1728.46".
 //     No stacked lines, no double tags. Lines are drawn only when needed.
 //   • PDH / PDL / PWH / PWL draw as their own rails, skipped when a frame line already sits
@@ -36,9 +44,11 @@
 //   • Tags carry the price, so the level can be checked at a glance.
 //   • The 4H values are read settled [1] so the lines never repaint mid-candle.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-signals-only · v2026.12.10.1", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-signals-only · v2026.12.10.2", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 extend_h = input.int(4, "Extend lines past the candle close (hours)", minval = 0, maxval = 24, tooltip = "How far the lines reach past the current 4H candle's close, so the tags stay readable.")
+extendLeft_h = input.int(24, "Extend lines to the left (hours)", minval = 0, maxval = 96, tooltip = "Every line starts this many hours BEFORE the prior candle's open, so the levels run back over the earlier price action. 0 = start at the tracked candle, as before.")
+mergePct = input.float(0.25, "Merge HIGH/LOW/CLOSE within %", minval = 0.0, step = 0.05, tooltip = "Frame values closer than this % to each other draw as ONE merged line (\"LOW + CLOSE\"). Confluence tags (+ PDH / + PWL …) keep their own settled 0.1% tolerance.")
 showConf = input.bool(true, "Tag confluence with PDH / PDL / PWH / PWL", tooltip = "When a prior-4H line sits within 0.1% of the prior day's or prior week's high/low, the tag names it.")
 
 // Every line can be hidden, restyled (solid / dashed / dotted) and
@@ -93,7 +103,7 @@ minStopPct = input.float(0.10, "Min stop distance (%)", minval = 0.0, step = 0.0
 c_high  = #FF0000
 c_low   = #43A047
 c_close = #424242
-confPct = 0.1  // shared tolerance %: confluence tags + merging the candle's own lines
+confPct = 0.1  // confluence tolerance %: the " + PDH" tags and the rail skip check (the frame merge has its own mergePct input)
 f_txtcol(color c) => (color.r(c) * 0.299 + color.g(c) * 0.587 + color.b(c) * 0.114) > 150 ? color.black : color.white
 f_lstyle(string s) => s == "dashed" ? line.style_dashed : s == "dotted" ? line.style_dotted : line.style_solid
 f_tagsize(string s) => s == "Tiny" ? size.tiny : s == "Small" ? size.small : s == "Large" ? size.large : s == "Huge" ? size.huge : size.normal
@@ -194,8 +204,11 @@ if barstate.islast and not na(pH) and not na(pL) and not na(pC) and not na(tPrio
     // close time and the chart's current bar close, plus the extend hours
     // (v2026.11.29.2), so the tags sit at the price area in and out of the session.
     int tEnd = math.max(tClose, time_close) + extend_h * 3600 * 1000
+    // Lines also reach LEFT (v2026.12.10.2): every segment starts extendLeft_h
+    // hours before the prior candle's open, over the earlier price action.
+    int tStart = tPriorOpen - extendLeft_h * 3600 * 1000
     // Draw HIGH / LOW / CLOSE, merging any whose values coincide (within
-    // confPct of the group's first price) into ONE line tagged with every
+    // mergePct of the group's first price) into ONE line tagged with every
     // name it carries, in HIGH, LOW, CLOSE order. The merged line sits at
     // its highest-priority member (HIGH first, CLOSE last) and takes its
     // colour / width. Lines are drawn only when needed — no stacked duplicates.
@@ -222,7 +235,7 @@ if barstate.islast and not na(pH) and not na(pL) and not na(pC) and not na(tPrio
         int[] members = array.new_int()
         array.push(members, firstIx)
         int h = g + 1
-        while h < 3 and math.abs(array.get(pr, array.get(ix, h)) - gPrice) / gPrice * 100 <= confPct
+        while h < 3 and math.abs(array.get(pr, array.get(ix, h)) - gPrice) / gPrice * 100 <= mergePct
             array.push(members, array.get(ix, h))
             h += 1
         // visible members only — a merged line answers to the
@@ -254,12 +267,12 @@ if barstate.islast and not na(pH) and not na(pL) and not na(pC) and not na(tPrio
             float repPrice = array.get(pr, rep)
             tag += " " + str.tostring(repPrice, format.mintick) + f_conf(repPrice)
             string st = hasH ? label.style_label_up : hasL ? label.style_label_down : label.style_label_left
-            array.push(_ln, line.new(tPriorOpen, repPrice, tEnd, repPrice, xloc = xloc.bar_time, color = array.get(cl, rep), width = array.get(wd, rep), style = f_lstyle(array.get(sy, rep))))
+            array.push(_ln, line.new(tStart, repPrice, tEnd, repPrice, xloc = xloc.bar_time, color = array.get(cl, rep), width = array.get(wd, rep), style = f_lstyle(array.get(sy, rep))))
             array.push(_lb, label.new(tEnd, repPrice, tag, xloc = xloc.bar_time, style = st, color = array.get(cl, rep), textcolor = f_txtcol(array.get(cl, rep)), size = f_tagsize(tagSize)))
             array.push(grpPriceArr, repPrice)
         g := h
     // PDH / PDL / PWH / PWL rails — drawn the SAME way as the frame lines (a
-    // segment from the frame open through tEnd). A rail is SKIPPED when a
+    // segment from tStart through tEnd). A rail is SKIPPED when a
     // frame line already sits on it (within confPct) — it's already tagged
     // " + PDH" / " + PWL" there, so no stacked lines.
     if showPDH and not na(pdh)
@@ -269,7 +282,7 @@ if barstate.islast and not na(pH) and not na(pL) and not na(pC) and not na(tPrio
                 if math.abs(pdh - array.get(grpPriceArr, k)) / array.get(grpPriceArr, k) * 100 <= confPct
                     drawPDH := false
         if drawPDH
-            array.push(_ln, line.new(tPriorOpen, pdh, tEnd, pdh, xloc = xloc.bar_time, color = c_pdh, width = widthPDH, style = f_lstyle(stylePDH)))
+            array.push(_ln, line.new(tStart, pdh, tEnd, pdh, xloc = xloc.bar_time, color = c_pdh, width = widthPDH, style = f_lstyle(stylePDH)))
             array.push(_lb, label.new(tEnd, pdh, "PDH " + str.tostring(pdh, format.mintick) + f_proxTag(pdh), xloc = xloc.bar_time, style = label.style_label_left, color = c_pdh, textcolor = f_txtcol(c_pdh), size = f_tagsize(tagSize)))
     if showPDL and not na(pdl)
         bool drawPDL = true
@@ -278,7 +291,7 @@ if barstate.islast and not na(pH) and not na(pL) and not na(pC) and not na(tPrio
                 if math.abs(pdl - array.get(grpPriceArr, k)) / array.get(grpPriceArr, k) * 100 <= confPct
                     drawPDL := false
         if drawPDL
-            array.push(_ln, line.new(tPriorOpen, pdl, tEnd, pdl, xloc = xloc.bar_time, color = c_pdl, width = widthPDL, style = f_lstyle(stylePDL)))
+            array.push(_ln, line.new(tStart, pdl, tEnd, pdl, xloc = xloc.bar_time, color = c_pdl, width = widthPDL, style = f_lstyle(stylePDL)))
             array.push(_lb, label.new(tEnd, pdl, "PDL " + str.tostring(pdl, format.mintick) + f_proxTag(pdl), xloc = xloc.bar_time, style = label.style_label_left, color = c_pdl, textcolor = f_txtcol(c_pdl), size = f_tagsize(tagSize)))
     if showPWH and not na(pwh)
         bool drawPWH = true
@@ -287,7 +300,7 @@ if barstate.islast and not na(pH) and not na(pL) and not na(pC) and not na(tPrio
                 if math.abs(pwh - array.get(grpPriceArr, k)) / array.get(grpPriceArr, k) * 100 <= confPct
                     drawPWH := false
         if drawPWH
-            array.push(_ln, line.new(tPriorOpen, pwh, tEnd, pwh, xloc = xloc.bar_time, color = c_pwh, width = widthPWH, style = f_lstyle(stylePWH)))
+            array.push(_ln, line.new(tStart, pwh, tEnd, pwh, xloc = xloc.bar_time, color = c_pwh, width = widthPWH, style = f_lstyle(stylePWH)))
             array.push(_lb, label.new(tEnd, pwh, "PWH " + str.tostring(pwh, format.mintick) + f_proxTag(pwh), xloc = xloc.bar_time, style = label.style_label_left, color = c_pwh, textcolor = f_txtcol(c_pwh), size = f_tagsize(tagSize)))
     if showPWL and not na(pwl)
         bool drawPWL = true
@@ -296,7 +309,7 @@ if barstate.islast and not na(pH) and not na(pL) and not na(pC) and not na(tPrio
                 if math.abs(pwl - array.get(grpPriceArr, k)) / array.get(grpPriceArr, k) * 100 <= confPct
                     drawPWL := false
         if drawPWL
-            array.push(_ln, line.new(tPriorOpen, pwl, tEnd, pwl, xloc = xloc.bar_time, color = c_pwl, width = widthPWL, style = f_lstyle(stylePWL)))
+            array.push(_ln, line.new(tStart, pwl, tEnd, pwl, xloc = xloc.bar_time, color = c_pwl, width = widthPWL, style = f_lstyle(stylePWL)))
             array.push(_lb, label.new(tEnd, pwl, "PWL " + str.tostring(pwl, format.mintick) + f_proxTag(pwl), xloc = xloc.bar_time, style = label.style_label_left, color = c_pwl, textcolor = f_txtcol(c_pwl), size = f_tagsize(tagSize)))
 
 // ── Crossing machines (HIGH / LOW, 10m closes) ────────────────────
