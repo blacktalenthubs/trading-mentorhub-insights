@@ -1,6 +1,13 @@
 //@version=6
-// 4h-signals-only v2026.12.10.4 — version is in the indicator title too: if the chart legend
+// 4h-signals-only v2026.12.10.5 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
+// v2026.12.10.5: MID CORRECTED (Victor, 2026-12-10: "actually thats not what midpoint is —
+//   in ORB, when a stock moves 15 mins and sometimes too wide, the midpoint is used; we can
+//   use 30 mins ORB and the midpoint is what we want, not 4h"). The v2026.12.10.3 frame MID
+//   (the 4H candle's own midpoint) is REMOVED. The midpoint now is the ORB MID: the middle
+//   of the regular session's OPENING-RANGE candle — the first 15 minutes of RTH, or the
+//   first 30 when the 15 runs too wide (setting) — drawn as a rail for the session, like
+//   PDH / PDL. Check it on MU, Thu Dec 10: the 15-min ORB MID should read 751.16.
 // v2026.12.10.4: OPEN MARKER (Victor, 2026-12-10: "when am on a 24h charts, hard for me to
 //   know the regular session open candle — maybe we put an arrow to the open candle in
 //   regular sessions?"). The first chart bar that CONTAINS each regular session's open
@@ -58,7 +65,7 @@
 //   • Tags carry the price, so the level can be checked at a glance.
 //   • The 4H values are read settled [1] so the lines never repaint mid-candle.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-signals-only · v2026.12.10.4", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-signals-only · v2026.12.10.5", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 extend_h = input.int(4, "Extend lines past the candle close (hours)", minval = 0, maxval = 24, tooltip = "How far the lines reach past the current 4H candle's close, so the tags stay readable.")
 extendLeft_h = input.int(24, "Extend lines to the left (hours)", minval = 0, maxval = 96, tooltip = "Every line starts this many hours BEFORE the prior candle's open, so the levels run back over the earlier price action. 0 = start at the tracked candle, as before.")
@@ -80,9 +87,11 @@ widthLow   = input.int(2, "", minval = 1, maxval = 10, inline = "ll", group = gL
 showClose  = input.bool(true,  "CLOSE", inline = "lc", group = gL)
 styleClose = input.string("solid",  "", options = ["solid", "dashed", "dotted"], inline = "lc", group = gL)
 widthClose = input.int(1, "", minval = 1, maxval = 10, inline = "lc", group = gL)
-showMid    = input.bool(true,  "MID — midpoint of the 4H candle", inline = "lm", group = gL, tooltip = "The middle of the tracked candle, (HIGH + LOW) / 2 — the retrace level. Display only, never a signal.")
-styleMid   = input.string("dashed", "", options = ["solid", "dashed", "dotted"], inline = "lm", group = gL)
-widthMid   = input.int(1, "", minval = 1, maxval = 10, inline = "lm", group = gL)
+showOrbMid = input.bool(true,  "ORB MID — midpoint of the opening-range candle", inline = "lorm", group = gL, tooltip = "The middle of the regular session's opening-range candle, (high + low) / 2 — the retrace level when the opening move runs wide. Drawn as a rail for the session.")
+styleOrbMid = input.string("dashed", "", options = ["solid", "dashed", "dotted"], inline = "lorm", group = gL)
+widthOrbMid = input.int(1, "", minval = 1, maxval = 10, inline = "lorm", group = gL)
+orbMins    = input.string("15", "Opening range (minutes)", options = ["15", "30"], group = gL, tooltip = "The opening-range candle: the first 15 minutes of the regular session — or the first 30, when the 15-minute range runs too wide.")
+c_orbmid   = input.color(#7E57C2, "ORB MID colour", inline = "cor", group = gL)
 // PDH / PDL — prior-day REGULAR-SESSION rails, kept alive on a 24h chart; roll at the RTH close.
 // Drawn the SAME way as the 4H frame lines: a segment from the frame open through tEnd.
 showPDH    = input.bool(true,  "PDH — prior-day RTH high", inline = "lpdh", group = gL, tooltip = "Prior-day REGULAR-SESSION high, kept drawn on a 24h / extended chart. Rolls the moment the regular session closes, not at the next open.")
@@ -122,7 +131,6 @@ minStopPct = input.float(0.10, "Min stop distance (%)", minval = 0.0, step = 0.0
 c_high  = #FF0000
 c_low   = #43A047
 c_close = #424242
-c_mid   = #78909C
 c_open  = #FFA726
 confPct = 0.1  // confluence tolerance %: the " + PDH" tags and the rail skip check (the frame merge has its own mergePct input)
 f_txtcol(color c) => (color.r(c) * 0.299 + color.g(c) * 0.587 + color.b(c) * 0.114) > 150 ? color.black : color.white
@@ -190,6 +198,21 @@ pdl = rthClosed ? pdL0 : pdL1
 pwh = request.security(extTkr, "W", high[1], lookahead = barmerge.lookahead_on)
 pwl = request.security(extTkr, "W", low[1],  lookahead = barmerge.lookahead_on)
 
+// ORB range — the regular session's opening-range candle (the first ORB-length
+// RTH bar of the day), latched inside the fetch: the expression runs on the
+// RTH ORB-timeframe series, captures that series' first bar of each day (the
+// day-change bar) and holds its high / low for the rest of the session. Before
+// today's open it still holds the last session's candle, like PDH / PDL do.
+f_orbRange() =>
+    var float _h = na
+    var float _l = na
+    if ta.change(dayofmonth(time)) != 0
+        _h := high
+        _l := low
+    [_h, _l]
+[orbH, orbL] = request.security(rthTkr, orbMins, f_orbRange())
+orbMid = not na(orbH) and not na(orbL) ? (orbH + orbL) / 2.0 : na
+
 // " + PDH + PWL" style suffix for a price sitting within 0.1% of a
 // confluence level; empty when nothing stacks.
 f_conf(float price) =>
@@ -233,16 +256,15 @@ if barstate.islast and not na(pH) and not na(pL) and not na(pC) and not na(tPrio
     // name it carries, in HIGH, LOW, CLOSE order. The merged line sits at
     // its highest-priority member (HIGH first, CLOSE last) and takes its
     // colour / width. Lines are drawn only when needed — no stacked duplicates.
-    float pMid = (pH + pL) / 2.0
-    string[] nm = array.from("HIGH", "LOW", "CLOSE", "MID")
-    float[]  pr = array.from(pH, pL, pC, pMid)
-    color[]  cl = array.from(c_high, c_low, c_close, c_mid)
-    int[]    wd = array.from(widthHigh, widthLow, widthClose, widthMid)
-    bool[]   en = array.from(showHigh, showLow, showClose, showMid)
-    string[] sy = array.from(styleHigh, styleLow, styleClose, styleMid)
-    int[]    ix = array.from(0, 1, 2, 3)
-    for i = 0 to 2
-        for j = 0 to 2 - i
+    string[] nm = array.from("HIGH", "LOW", "CLOSE")
+    float[]  pr = array.from(pH, pL, pC)
+    color[]  cl = array.from(c_high, c_low, c_close)
+    int[]    wd = array.from(widthHigh, widthLow, widthClose)
+    bool[]   en = array.from(showHigh, showLow, showClose)
+    string[] sy = array.from(styleHigh, styleLow, styleClose)
+    int[]    ix = array.from(0, 1, 2)
+    for i = 0 to 1
+        for j = 0 to 1 - i
             if array.get(pr, array.get(ix, j)) > array.get(pr, array.get(ix, j + 1))
                 int tmp = array.get(ix, j)
                 array.set(ix, j, array.get(ix, j + 1))
@@ -251,13 +273,13 @@ if barstate.islast and not na(pH) and not na(pL) and not na(pC) and not na(tPrio
     // prices of the drawn frame groups, remembered so a rail landing on one
     // is skipped (the frame tag already names it via confluence)
     float[] grpPriceArr = array.new_float()
-    while g < 4
+    while g < 3
         int firstIx = array.get(ix, g)
         float gPrice = array.get(pr, firstIx)
         int[] members = array.new_int()
         array.push(members, firstIx)
         int h = g + 1
-        while h < 4 and math.abs(array.get(pr, array.get(ix, h)) - gPrice) / gPrice * 100 <= mergePct
+        while h < 3 and math.abs(array.get(pr, array.get(ix, h)) - gPrice) / gPrice * 100 <= mergePct
             array.push(members, array.get(ix, h))
             h += 1
         // visible members only — a merged line answers to the
@@ -279,7 +301,7 @@ if barstate.islast and not na(pH) and not na(pL) and not na(pC) and not na(tPrio
                 if mi == 1
                     hasL := true
             string tag = ""
-            for p = 0 to 3
+            for p = 0 to 2
                 bool inp = false
                 for m = 0 to array.size(emembers) - 1
                     if array.get(emembers, m) == p
@@ -333,6 +355,18 @@ if barstate.islast and not na(pH) and not na(pL) and not na(pC) and not na(tPrio
         if drawPWL
             array.push(_ln, line.new(tStart, pwl, tEnd, pwl, xloc = xloc.bar_time, color = c_pwl, width = widthPWL, style = f_lstyle(stylePWL)))
             array.push(_lb, label.new(tEnd, pwl, "PWL " + str.tostring(pwl, format.mintick) + f_proxTag(pwl), xloc = xloc.bar_time, style = label.style_label_left, color = c_pwl, textcolor = f_txtcol(c_pwl), size = f_tagsize(tagSize)))
+    // ORB MID rail — the midpoint of the session's opening-range candle,
+    // drawn the SAME way as the other rails and skipped when a frame line
+    // already sits on it.
+    if showOrbMid and not na(orbMid)
+        bool drawOrb = true
+        if array.size(grpPriceArr) > 0
+            for k = 0 to array.size(grpPriceArr) - 1
+                if math.abs(orbMid - array.get(grpPriceArr, k)) / array.get(grpPriceArr, k) * 100 <= confPct
+                    drawOrb := false
+        if drawOrb
+            array.push(_ln, line.new(tStart, orbMid, tEnd, orbMid, xloc = xloc.bar_time, color = c_orbmid, width = widthOrbMid, style = f_lstyle(styleOrbMid)))
+            array.push(_lb, label.new(tEnd, orbMid, "ORB MID " + str.tostring(orbMid, format.mintick) + f_proxTag(orbMid), xloc = xloc.bar_time, style = label.style_label_left, color = c_orbmid, textcolor = f_txtcol(c_orbmid), size = f_tagsize(tagSize)))
 
 // ── Regular-session OPEN marker ───────────────────────────────────
 // The first chart bar that CONTAINS the session's open (bar start <=
