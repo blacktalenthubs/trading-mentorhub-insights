@@ -1,6 +1,27 @@
 //@version=6
-// 4h-signals-only v2026.12.10.11 — version is in the indicator title too: if the chart legend
+// 4h-signals-only v2026.12.10.12 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
+// v2026.12.10.12: THE ALERT ENGINE IS NOW THE NEW DESIGN (Victor, 2026-12-10 —
+//   designed and replay-validated the same day; Dec 10: 6 alerts vs the old
+//   engine's 52; Dec 9: 11). The old alternating flip machines are GONE.
+//   Levels: prior 4H HIGH/LOW + PDH/PDL/PWH/PWL. Judging: 15m closes with a
+//   5m-hold confirmation (entry = the confirming 5m close), RTH only.
+//   Families: BREAK, WICK REJECT (once per level per day, stop = wick
+//   extreme), LOST (close back across after a close beyond) — no reclaims.
+//   Same-confirmation priority: weekly > daily > 4H. DIRECTION LOCK: one
+//   live trade per symbol — while it is alive nothing else fires, and the
+//   lock clears only when its stop is hit (Victor: "dont move the lock —
+//   the lock is how we prevent noise"). MIDPOINT: a break that confirms
+//   past its break candle's midpoint in breakout/breakdown territory
+//   (longs over PDH, shorts under PDL) arms the midpoint as a retrace
+//   entry instead of chasing; a midpoint trade's stop is the level itself.
+//   SHORTS ONLY ON SPY / QQQ / IWM — every other symbol is long-only.
+//   Payloads: breaks keep fourh_breakup / fourh_breakdn; the two families
+//   with no old equivalent send fourh_lost and fourh_wickreject (the desk
+//   adapter passes any rule string through). fourh_reclaim / fourh_reject
+//   are no longer emitted. One live-vs-replay delta: break/lost stops read
+//   the forming candle's live extremes at confirmation (the replay's
+//   read could spill 5 minutes past a frame roll).
 // v2026.12.10.11: THREE REFINEMENTS (Victor, 2026-12-10). (1) CONFLUENCE WITH THE 4H
 //   LEVELS: a rail now folds into a 4H frame line at the frame MERGE band
 //   (mergePct, 0.25%) — named in the frame tag, no second line drawn. Before,
@@ -107,7 +128,7 @@
 //   • Tags carry the price, so the level can be checked at a glance.
 //   • The 4H values are read settled [1] so the lines never repaint mid-candle.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-signals-only · v2026.12.10.11", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-signals-only · v2026.12.10.12", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 extend_h = input.int(4, "Extend lines past the candle close (hours)", minval = 0, maxval = 24, tooltip = "How far the lines reach past the current 4H candle's close, so the tags stay readable.")
 extendLeft_h = input.int(24, "Extend lines to the left (hours)", minval = 0, maxval = 96, tooltip = "Every line starts this many hours BEFORE the prior candle's open, so the levels run back over the earlier price action. 0 = start at the tracked candle, as before.")
@@ -159,16 +180,16 @@ tagSize    = input.string("Normal", "Tag text size", options = ["Tiny", "Small",
 showOpenMark = input.bool(true, "OPEN — arrow at the regular-session open candle", group = gL, tooltip = "One amber OPEN arrow under the first chart bar that contains the 09:30 ET regular open, each session — so the open candle is findable on a 24h chart.")
 showArrows = input.bool(true, "Arrows — a close through a level (1 per line)", group = gL, tooltip = "One triangle on the first candle that closes through a level — under the candle (green up) for a close above, over it (red down) for a close below. Removed when the level rolls to a new value. Hidden lines get no arrow.")
 
-// ── Signal alerts (prior-4H HIGH & LOW only) ──────────────────────
-// Fire a webhook-ready alert on every 10m close that crosses the prior 4H
-// HIGH or LOW. Break (go-with) and sweep-reclaim / reject (fade) are both
-// emitted, judged on the CLOSE (so a gap-through still fires), and a level
-// re-arms the instant it crosses back — the crossing machine alternates by
-// design. Bind ONE alert per symbol on this indicator with "Any alert() call"
-// and point the webhook at /tv/webhook. HIGH / LOW only — CLOSE and the
-// daily / weekly rails are drawing context, never signals.
+// ── Signal alerts — the NEW DESIGN (Victor, 2026-12-10) ──────────
+// Webhook-ready alerts from the gated engine at the bottom of this
+// script: 15m closes + 5m-hold confirmation over the prior 4H HIGH/LOW
+// and the PDH/PDL/PWH/PWL rails, BREAK / WICK REJECT / LOST families,
+// same-bar priority, the direction lock (one live trade per symbol),
+// midpoint retrace entries, shorts only on SPY/QQQ/IWM, RTH only.
+// Bind ONE alert per symbol on this indicator with "Any alert() call"
+// and point the webhook at /tv/webhook.
 gA = "Signal alerts (webhook)"
-alertsOn = input.bool(true, "Send break / fade alerts (prior-4H high & low)", group = gA, tooltip = "ON = emit an alert() on each 10m close that breaks or reclaims/rejects the prior 4H high/low. Break of a low → SHORT (stop = forming high); reclaim of a low → LONG (stop = forming low); break of a high → LONG (stop = forming low); reject of a high → SHORT (stop = forming high).")
+alertsOn = input.bool(true, "Send new-design alerts (webhook)", group = gA, tooltip = "ON = emit alert() calls from the new-design engine (break / wick reject / lost over the 4H and daily/weekly levels, direction lock, midpoint entries). OFF = the engine still tracks the levels but sends nothing and takes no lock.")
 minStopPct = input.float(0.10, "Min stop distance (%)", minval = 0.0, step = 0.01, group = gA, tooltip = "A signal is SKIPPED when its stop (the forming 4H candle's far extreme) sits closer than this % to entry. Right at a 4H roll the forming candle has barely any range, so its extreme ≈ price → a near-zero stop and absurd R (e.g. a 'stop 0.01% away' card). 0.10% drops those degenerate signals at the source. Set 0 to disable.")
 
 c_high  = #FF0000
@@ -179,17 +200,6 @@ confPct = 0.1  // confluence tolerance %: the " + PDH" tags and the rail skip ch
 f_txtcol(color c) => (color.r(c) * 0.299 + color.g(c) * 0.587 + color.b(c) * 0.114) > 150 ? color.black : color.white
 f_lstyle(string s) => s == "dashed" ? line.style_dashed : s == "dotted" ? line.style_dotted : line.style_solid
 f_tagsize(string s) => s == "Tiny" ? size.tiny : s == "Small" ? size.small : s == "Large" ? size.large : s == "Huge" ? size.huge : size.normal
-
-// One step of a level's crossing state machine, fed with completed
-// 10m closes. Returns [new side, new lost flag, reclaimed?, crossed?]:
-// the first close across the level is the LOSS, the next close back
-// across it is the RECLAIM, then the cycle restarts.
-f_flip(int side, bool lost, float price, float level) =>
-    int ns = price > level ? 1 : price < level ? -1 : side
-    bool flip = side != 0 and ns != 0 and ns != side
-    bool rec = flip and lost
-    bool nlost = flip ? not lost : lost
-    [ns, nlost, rec, flip]
 
 // Build a /tv/webhook-ready JSON payload for one signal. Prices are strings
 // (the adapter casts them); symbol + exchange are split so normalize_symbol
@@ -218,12 +228,14 @@ extTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.extended)
 // The FORMING 4H candle's live extremes (the alert stops) — read unshifted
 // with lookahead_on; only used for the alert payloads.
 [fH, fL] = request.security(extTkr, "240", [high, low], lookahead = barmerge.lookahead_on)
-// The last COMPLETED 10-minute bar (the alert feed) — judged on 10m closes
-// on any chart timeframe. No bar time is fetched with it: in live testing
-// the security-fetched time[1] came back na and silently stopped the
-// machines from ever stepping (v2026.11.22.21) — the machines step on the
-// bar's own close / low / high changing instead.
-[c10, l10, h10] = request.security(tid, "10", [close[1], low[1], high[1]], lookahead = barmerge.lookahead_on)
+// The last COMPLETED 15-minute bar (the new design's judging feed) and
+// the last COMPLETED 5-minute bar (the confirmation + stop-touch feed).
+// No bar time is fetched with either: in live testing a security-fetched
+// time[1] came back na and silently stopped the machines from ever
+// stepping (v2026.11.22.21) — the machines step on the bars' own
+// close / low / high changing instead.
+[c15, h15, l15] = request.security(tid, "15", [close[1], high[1], low[1]], lookahead = barmerge.lookahead_on)
+[c5, h5, l5] = request.security(tid, "5", [close[1], high[1], low[1]], lookahead = barmerge.lookahead_on)
 
 // Prior-day high/low from the REGULAR SESSION only, so the RTH context survives on a 24h /
 // extended-hours chart (the chart ticker `tid` would fold in pre/post-market prints). The level
@@ -471,72 +483,242 @@ if showArrows
                 array.set(xLb, i, label.new(bar_index, up ? low : high, "", style = up ? label.style_triangleup : label.style_triangledown, color = up ? c_low : c_high, size = size.small))
                 array.set(xDone, i, true)
 
-// ── Crossing machines (HIGH / LOW, 10m closes) ────────────────────
-// Runs on every bar: each NEW completed 10m bar steps the state
-// machines once. State resets when the 4H frame rolls (a new prior
-// candle = a new set of levels). These drive the ALERTS only — there
-// are no on-chart arrows.
-var int frameKey = na
-var float lastC10 = na
-var float lastL10 = na
-var float lastH10 = na
-var int sideH = 0
-var bool lostH = false
-var int sideL = 0
-var bool lostL = false
-// The 4H frame the LAST signal step ran against. On the first 10m bar of a NEW frame
-// every prior-4H level jumps, and the crossing machines are mid-reset — that first bar
-// is suppressed so a level jumping past price can't fake a flip (the 00:00-ET phantom
-// fourh_reject on every name).
-var int _sigFrame = na
+// ── Alert engine — the NEW DESIGN (Victor, 2026-12-10) ───────────
+// Levels (index): 0 = 4H HIGH, 1 = 4H LOW, 2 = PDH, 3 = PDL, 4 = PWH,
+// 5 = PWL. Each level runs a small machine on completed 15m closes:
+//   side   — which side of the level the last 15m close sits on
+//   beyond — price has closed beyond the level and not yet back
+// A close through a level that was not beyond = BREAK (go-with); the
+// first close back across after that = LOST. A 15m bar that wicks into
+// the level's 0.1% band and closes back on the near side (level not
+// beyond, once per level per day) = WICK REJECT, stop = the wick
+// extreme. Candidates arm on the 15m close and CONFIRM on the first 5m
+// close after it that still holds the level; entry = that 5m close.
+// Break/lost stop = the forming 4H candle's far extreme. Candidates
+// confirming on the same 5m bar resolve by priority: weekly > daily >
+// 4H; within a level, same-direction groups prefer break > lost >
+// wick, mixed directions prefer wick > lost > break. A BREAK that
+// confirms past its break candle's midpoint, in breakout/breakdown
+// territory only (longs: the confirming close over PDH; shorts: under
+// PDL), does not chase — the midpoint is armed as a retrace entry
+// (touch + a 15m close holding it; a 15m close back through the level
+// cancels; a midpoint trade's stop is the level itself).
+// DIRECTION LOCK: one live trade per symbol. While a trade is alive
+// every other candidate is dropped. The lock clears when the trade's
+// stop is hit — a 5m touch of the stop price for break/lost/wick
+// trades, a 15m close through the level for midpoint trades — or at
+// the next session. SHORTS ONLY ON SPY / QQQ / IWM: short candidates
+// on any other symbol never enter the pool. RTH only: machines step
+// around the clock (warm-up), but candidates arm, confirm, trigger
+// and stop only on regular-session bars (09:30–16:00 ET, judged on
+// the chart's own clock). Machines reset at 04:00 ET daily; the 4H
+// machines also reset at every frame roll, and the first 15m bar
+// judged against a new frame cannot arm a 4H candidate.
+var float lastC15 = na
+var float lastH15 = na
+var float lastL15 = na
+var float lastC5 = na
+var float lastH5 = na
+var float lastL5 = na
+var int[]    lvSide     = array.new_int(6, 0)
+var bool[]   lvBeyond   = array.new_bool(6, false)
+var bool[]   lvWickUsed = array.new_bool(6, false)
+var bool[]   armOn      = array.new_bool(6, false)
+var int[]    armFam     = array.new_int(6, 0)      // 1 = break, 2 = lost, 3 = wick reject
+var int[]    armDir     = array.new_int(6, 0)
+var float[]  armLv      = array.new_float(6, na)
+var float[]  armWick    = array.new_float(6, na)
+var float[]  armMid     = array.new_float(6, na)
+var bool[]   mArmOn     = array.new_bool(6, false)
+var int[]    mArmDir    = array.new_int(6, 0)
+var float[]  mArmLv     = array.new_float(6, na)
+var float[]  mArmMid    = array.new_float(6, na)
+var int      lockDir    = 0
+var float    lockStop   = na
+var int      lockKind   = 0      // 1 = stop-price trade, 2 = midpoint trade
+var float    lockLv     = na
+var int      lastFrameKey = na
+var bool     frameFresh = false
+var int      dayKey     = na
+bool isIndexSym = syminfo.ticker == "SPY" or syminfo.ticker == "QQQ" or syminfo.ticker == "IWM"
+int etH = hour(time, "America/New_York")
+int etM = minute(time, "America/New_York")
+int etD = year(time, "America/New_York") * 10000 + month(time, "America/New_York") * 100 + dayofmonth(time, "America/New_York")
+bool inRTH = (etH == 9 and etM >= 30) or (etH >= 10 and etH < 16) or (etH == 16 and etM == 0)
+bool confGate = (etH == 9 and etM >= 30) or (etH >= 10 and etH < 16)
 
-if not na(tPriorOpen) and (na(frameKey) or tPriorOpen != frameKey)
-    frameKey := tPriorOpen
-    sideH := 0
-    lostH := false
-    sideL := 0
-    lostL := false
-    lastC10 := na
-    lastL10 := na
-    lastH10 := na
+// ── 15m step: midpoint exits/entries, then the level machines ─────
+bool step15 = not na(c15) and not na(pH) and not na(pL) and (na(lastC15) or c15 != lastC15 or h15 != lastH15 or l15 != lastL15)
+if step15
+    lastC15 := c15
+    lastH15 := h15
+    lastL15 := l15
+    // daily reset at 04:00 ET — fresh machines, no lock, no arms
+    if (na(dayKey) or dayKey != etD) and etH >= 4
+        dayKey := etD
+        for i = 0 to 5
+            array.set(lvSide, i, 0)
+            array.set(lvBeyond, i, false)
+            array.set(lvWickUsed, i, false)
+            array.set(armOn, i, false)
+            array.set(mArmOn, i, false)
+        lockDir := 0
+        lockKind := 0
+    // frame roll — the 4H machines reset against the new prior candle
+    if not na(tPriorOpen) and (na(lastFrameKey) or tPriorOpen != lastFrameKey)
+        lastFrameKey := tPriorOpen
+        for i = 0 to 1
+            array.set(lvSide, i, 0)
+            array.set(lvBeyond, i, false)
+            array.set(lvWickUsed, i, false)
+            array.set(armOn, i, false)
+        frameFresh := true
+    // a live midpoint trade exits on a 15m close back through its level
+    if inRTH and lockKind == 2
+        if (lockDir == 1 and c15 < lockLv) or (lockDir == -1 and c15 > lockLv)
+            lockDir := 0
+            lockKind := 0
+    // pending midpoint arms: lost level cancels, touch + hold enters
+    if inRTH
+        for i = 0 to 5
+            if array.get(mArmOn, i)
+                int md = array.get(mArmDir, i)
+                float mlv = array.get(mArmLv, i)
+                float mmid = array.get(mArmMid, i)
+                bool mlost = md == 1 ? c15 < mlv : c15 > mlv
+                bool mtouch = md == 1 ? l15 <= mmid : h15 >= mmid
+                bool mheld = md == 1 ? c15 > mmid : c15 < mmid
+                if mlost
+                    array.set(mArmOn, i, false)
+                else if mtouch and mheld
+                    array.set(mArmOn, i, false)
+                    if alertsOn and lockDir == 0
+                        alert(f_sigJSON(md == 1 ? "fourh_breakup" : "fourh_breakdn", md == 1 ? "BUY" : "SHORT", mmid, mlv), alert.freq_once_per_bar)
+                        lockDir := md
+                        lockKind := 2
+                        lockLv := mlv
+                        lockStop := mlv
+    // the level machines
+    float[] lvNow = array.from(pH, pL, pdh, pdl, pwh, pwl)
+    for i = 0 to 5
+        float lv = array.get(lvNow, i)
+        if not na(lv)
+            int side = array.get(lvSide, i)
+            int ns = c15 > lv ? 1 : c15 < lv ? -1 : side
+            if side != 0 and ns != 0 and ns != side
+                int fam = 0
+                if array.get(lvBeyond, i)
+                    fam := 2
+                    array.set(lvBeyond, i, false)
+                else
+                    fam := 1
+                    array.set(lvBeyond, i, true)
+                if inRTH and not (i < 2 and frameFresh)
+                    array.set(armOn, i, true)
+                    array.set(armFam, i, fam)
+                    array.set(armDir, i, ns)
+                    array.set(armLv, i, lv)
+                    array.set(armWick, i, na)
+                    array.set(armMid, i, (h15 + l15) / 2)
+            array.set(lvSide, i, ns)
+            if inRTH and not array.get(lvBeyond, i) and not array.get(lvWickUsed, i) and not array.get(armOn, i)
+                float band = lv * 0.001
+                if h15 >= lv - band and c15 < lv
+                    array.set(armOn, i, true)
+                    array.set(armFam, i, 3)
+                    array.set(armDir, i, -1)
+                    array.set(armLv, i, lv)
+                    array.set(armWick, i, h15)
+                    array.set(armMid, i, na)
+                    array.set(lvWickUsed, i, true)
+                else if l15 <= lv + band and c15 > lv
+                    array.set(armOn, i, true)
+                    array.set(armFam, i, 3)
+                    array.set(armDir, i, 1)
+                    array.set(armLv, i, lv)
+                    array.set(armWick, i, l15)
+                    array.set(armMid, i, na)
+                    array.set(lvWickUsed, i, true)
+    frameFresh := false
 
-// Each NEW completed 10m bar: step the lost → reclaim machines. A new
-// completed bar is recognised by its close / low / high differing from
-// the last sampled one — no fetched bar time is involved (see the
-// fetch note above).
-if not na(c10) and not na(pH) and not na(pL) and (na(lastC10) or c10 != lastC10 or l10 != lastL10 or h10 != lastH10)
-    lastC10 := c10
-    lastL10 := l10
-    lastH10 := h10
-    [nsH, nlH, recH, flipH] = f_flip(sideH, lostH, c10, pH)
-    sideH := nsH
-    lostH := nlH
-    [nsL, nlL, recL, flipL] = f_flip(sideL, lostL, c10, pL)
-    sideL := nsL
-    lostL := nlL
-    // First 10m step of a new 4H frame? If so, the levels just jumped and the machines
-    // only just re-established their sides — suppress alerts for this one bar so a level
-    // crossing past price at the roll can't fire a phantom signal. A real flip needs a
-    // side to be established first, so nothing genuine is lost on bar one.
-    bool _firstOfFrame = na(_sigFrame) or tPriorOpen != _sigFrame
-    _sigFrame := tPriorOpen
-    // Signal alerts — prior-4H HIGH & LOW only, through the break/reclaim machine.
-    // Break = go-with (close through the level); reclaim / reject = fade (close back
-    // across). Stop is the forming 4H candle's far extreme: HIGH for shorts, LOW for longs.
-    if alertsOn and not _firstOfFrame
-        // Prior-4H LOW  (f_okStop = real stop distance AND the na guard)
-        if flipL
-            if nsL == -1 and f_okStop(c10, fH)
-                // closed below the prior 4H low → break down (go-with SHORT), stop = forming high
-                alert(f_sigJSON("fourh_breakdn", "SHORT", c10, fH), alert.freq_once_per_bar)
-            else if nsL == 1 and f_okStop(c10, fL)
-                // reclaimed back above the prior 4H low → sweep-reclaim (fade LONG), stop = forming low
-                alert(f_sigJSON("fourh_reclaim", "BUY", c10, fL), alert.freq_once_per_bar)
-        // Prior-4H HIGH
-        if flipH
-            if nsH == 1 and f_okStop(c10, fL)
-                // closed above the prior 4H high → break up (go-with LONG), stop = forming low
-                alert(f_sigJSON("fourh_breakup", "BUY", c10, fL), alert.freq_once_per_bar)
-            else if nsH == -1 and f_okStop(c10, fH)
-                // rejected back below the prior 4H high → failed break (fade SHORT), stop = forming high
-                alert(f_sigJSON("fourh_reject", "SHORT", c10, fH), alert.freq_once_per_bar)
+// ── 5m step: stop-outs, then confirmations ────────────────────────
+bool step5 = not na(c5) and (na(lastC5) or c5 != lastC5 or h5 != lastH5 or l5 != lastL5)
+if step5
+    lastC5 := c5
+    lastH5 := h5
+    lastL5 := l5
+    // a live stop-price trade stops on a 5m touch of its stop
+    if inRTH and lockKind == 1
+        if (lockDir == 1 and l5 <= lockStop) or (lockDir == -1 and h5 >= lockStop)
+            lockDir := 0
+            lockKind := 0
+    if confGate
+        // collect this bar's confirmed candidates into a small pool
+        int[]    pIdx   = array.new_int()
+        int[]    pFam   = array.new_int()
+        int[]    pDir   = array.new_int()
+        float[]  pEntry = array.new_float()
+        float[]  pStop  = array.new_float()
+        for i = 0 to 5
+            if array.get(armOn, i)
+                int ad = array.get(armDir, i)
+                float alv = array.get(armLv, i)
+                int afam = array.get(armFam, i)
+                array.set(armOn, i, false)
+                bool holds = ad == 1 ? c5 > alv : c5 < alv
+                if holds
+                    float astop = afam == 3 ? array.get(armWick, i) : ad == 1 ? fL : fH
+                    bool shortBlocked = ad == -1 and not isIndexSym
+                    if not shortBlocked
+                        if afam == 1
+                            float amid = array.get(armMid, i)
+                            bool chase = ad == 1 ? c5 > amid : c5 < amid
+                            bool terr = ad == 1 ? not na(pdh) and c5 > pdh : not na(pdl) and c5 < pdl
+                            if chase and terr
+                                if alertsOn and not array.get(mArmOn, i)
+                                    array.set(mArmOn, i, true)
+                                    array.set(mArmDir, i, ad)
+                                    array.set(mArmLv, i, alv)
+                                    array.set(mArmMid, i, amid)
+                            else if f_okStop(c5, astop)
+                                array.push(pIdx, i)
+                                array.push(pFam, afam)
+                                array.push(pDir, ad)
+                                array.push(pEntry, c5)
+                                array.push(pStop, astop)
+                        else if f_okStop(c5, astop)
+                            array.push(pIdx, i)
+                            array.push(pFam, afam)
+                            array.push(pDir, ad)
+                            array.push(pEntry, c5)
+                            array.push(pStop, astop)
+        // priority: one winner — weekly > daily > 4H, then family rank
+        if array.size(pIdx) > 0 and alertsOn and lockDir == 0
+            bool sameDir = true
+            for k = 1 to array.size(pDir) - 1
+                if array.get(pDir, k) != array.get(pDir, 0)
+                    sameDir := false
+            int winK = 0
+            int winScore = -1
+            float winDist = na
+            for k = 0 to array.size(pIdx) - 1
+                int li = array.get(pIdx, k)
+                int lr = li >= 4 ? 3 : li >= 2 ? 2 : 1
+                int fk = array.get(pFam, k)
+                int fr = sameDir ? (fk == 1 ? 3 : fk == 2 ? 2 : 1) : (fk == 3 ? 3 : fk == 2 ? 2 : 1)
+                int score = lr * 10 + fr
+                float dist = math.abs(array.get(pEntry, k) - array.get(armLv, li))
+                if score > winScore or (score == winScore and (na(winDist) or dist < winDist))
+                    winScore := score
+                    winK := k
+                    winDist := dist
+            int wFam = array.get(pFam, winK)
+            int wDir = array.get(pDir, winK)
+            float wEntry = array.get(pEntry, winK)
+            float wStop = array.get(pStop, winK)
+            string rule = wFam == 1 ? (wDir == 1 ? "fourh_breakup" : "fourh_breakdn") : wFam == 2 ? "fourh_lost" : "fourh_wickreject"
+            alert(f_sigJSON(rule, wDir == 1 ? "BUY" : "SHORT", wEntry, wStop), alert.freq_once_per_bar)
+            lockDir := wDir
+            lockKind := 1
+            lockStop := wStop
+            lockLv := na
