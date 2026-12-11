@@ -1,6 +1,16 @@
 //@version=6
-// 4h-signals-only v2026.12.10.10 — version is in the indicator title too: if the chart legend
+// 4h-signals-only v2026.12.10.11 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
+// v2026.12.10.11: THREE REFINEMENTS (Victor, 2026-12-10). (1) CONFLUENCE WITH THE 4H
+//   LEVELS: a rail now folds into a 4H frame line at the frame MERGE band
+//   (mergePct, 0.25%) — named in the frame tag, no second line drawn. Before,
+//   rail-vs-frame used the tighter 0.1% tag band while the frame's own lines
+//   merge at 0.25%, so a rail sitting 0.1–0.25% from a 4H line drew as a
+//   separate line with no confluence shown. Rail-to-rail merging stays at
+//   confPct (0.1%). (2) CROSS ARROWS sit on the candle, not in it: the green
+//   up-triangle goes at the crossing bar's LOW, the red down-triangle at its
+//   HIGH. (3) OPEN marker: only the MOST RECENT session keeps its arrow — a
+//   new session's marker replaces the previous one (keep-days setting gone).
 // v2026.12.10.10: COMPILE FIX (CE10173 on Victor's chart): array.from(na, na, …) infers
 //   array<int>, not array<float> — the cross-arrow state arrays now use the typed
 //   constructors array.new_float(8, na) / array.new_bool(8, false).
@@ -97,7 +107,7 @@
 //   • Tags carry the price, so the level can be checked at a glance.
 //   • The 4H values are read settled [1] so the lines never repaint mid-candle.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-signals-only · v2026.12.10.10", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-signals-only · v2026.12.10.11", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 extend_h = input.int(4, "Extend lines past the candle close (hours)", minval = 0, maxval = 24, tooltip = "How far the lines reach past the current 4H candle's close, so the tags stay readable.")
 extendLeft_h = input.int(24, "Extend lines to the left (hours)", minval = 0, maxval = 96, tooltip = "Every line starts this many hours BEFORE the prior candle's open, so the levels run back over the earlier price action. 0 = start at the tracked candle, as before.")
@@ -147,8 +157,7 @@ c_pwl      = input.color(#00897B, "PWL colour", inline = "cpw", group = gL)
 hideWeeklyPct = input.float(20.0, "Hide PWH / PWL farther than % from price", minval = 0.0, step = 1.0, group = gL, tooltip = "A weekly level far from price stretches the chart's scale, so it is not drawn (NVDA's PWH sat 27% away). 0 = always draw.")
 tagSize    = input.string("Normal", "Tag text size", options = ["Tiny", "Small", "Normal", "Large", "Huge"], group = gL, tooltip = "Font size of every line tag. Same size words as the old HUD.")
 showOpenMark = input.bool(true, "OPEN — arrow at the regular-session open candle", group = gL, tooltip = "One amber OPEN arrow under the first chart bar that contains the 09:30 ET regular open, each session — so the open candle is findable on a 24h chart.")
-openDays   = input.int(10, "Open markers to keep (days)", minval = 1, maxval = 50, group = gL, tooltip = "How many past sessions keep their OPEN arrow.")
-showArrows = input.bool(true, "Arrows — a close through a level (1 per line)", group = gL, tooltip = "One triangle pinned at the level on the first candle that closes through it: green up for a close above, red down for a close below. Removed when the level rolls to a new value. Hidden lines get no arrow.")
+showArrows = input.bool(true, "Arrows — a close through a level (1 per line)", group = gL, tooltip = "One triangle on the first candle that closes through a level — under the candle (green up) for a close above, over it (red down) for a close below. Removed when the level rolls to a new value. Hidden lines get no arrow.")
 
 // ── Signal alerts (prior-4H HIGH & LOW only) ──────────────────────
 // Fire a webhook-ready alert on every 10m close that crosses the prior 4H
@@ -247,20 +256,22 @@ f_orbRange() =>
 [orbH, orbL] = request.security(rthTkr, orbMins, f_orbRange())
 orbMid = not na(orbH) and not na(orbL) ? (orbH + orbL) / 2.0 : na
 
-// " + PDH + PWL" style suffix for a price sitting within 0.1% of a
-// confluence level; empty when nothing stacks.
+// " + PDH + PWL" style suffix for a price sitting within the frame
+// merge band (mergePct) of a rail; empty when nothing stacks. The rail
+// skip in the draw uses the same band, so a named rail never also draws
+// its own line next to the frame line.
 f_conf(float price) =>
     string s = ""
     if showConf
-        if not na(pdh) and math.abs(price - pdh) / price * 100 <= confPct
+        if not na(pdh) and math.abs(price - pdh) / price * 100 <= mergePct
             s += " + PDH"
-        if not na(pdl) and math.abs(price - pdl) / price * 100 <= confPct
+        if not na(pdl) and math.abs(price - pdl) / price * 100 <= mergePct
             s += " + PDL"
-        if not na(pwh) and math.abs(price - pwh) / price * 100 <= confPct
+        if not na(pwh) and math.abs(price - pwh) / price * 100 <= mergePct
             s += " + PWH"
-        if not na(pwl) and math.abs(price - pwl) / price * 100 <= confPct
+        if not na(pwl) and math.abs(price - pwl) / price * 100 <= mergePct
             s += " + PWL"
-        if not na(orbMid) and math.abs(price - orbMid) / price * 100 <= confPct
+        if not na(orbMid) and math.abs(price - orbMid) / price * 100 <= mergePct
             s += " + ORB MID"
     s
 
@@ -358,7 +369,7 @@ if barstate.islast and not na(pH) and not na(pL) and not na(pC) and not na(tPrio
     // PDH / PDL / PWH / PWL / ORB MID rails — drawn from ONE list, in that
     // order, the SAME way as the frame lines (a segment from tStart through
     // tEnd). A rail is SKIPPED when a frame line already sits on it (within
-    // confPct) — the frame tag names it via f_conf. A rail landing on an
+    // mergePct) — the frame tag names it via f_conf. A rail landing on an
     // ALREADY-DRAWN rail MERGES into it: one line, the tag gains " + NAME"
     // — never two lines stacked on top of each other.
     string[] rNm = array.from("PDH", "PDL", "PWH", "PWL", "ORB MID")
@@ -379,7 +390,7 @@ if barstate.islast and not na(pH) and not na(pL) and not na(pC) and not na(tPrio
             bool onFrame = false
             if array.size(grpPriceArr) > 0
                 for k = 0 to array.size(grpPriceArr) - 1
-                    if math.abs(rp - array.get(grpPriceArr, k)) / array.get(grpPriceArr, k) * 100 <= confPct
+                    if math.abs(rp - array.get(grpPriceArr, k)) / array.get(grpPriceArr, k) * 100 <= mergePct
                         onFrame := true
             if not onFrame
                 int host = -1
@@ -410,23 +421,24 @@ if barstate.islast and not na(pH) and not na(pL) and not na(pC) and not na(tPrio
 // both earlier keys (the daily bar's open time, then the ORB latch's
 // start) failed to put the arrow on the chart; this one is arithmetic
 // on the bar itself and cannot drift.
-// One marker per session (markedOpen remembers the session already
-// marked); the oldest is dropped past the keep-days setting.
-var label[] _op = array.new_label()
+// Only the MOST RECENT session keeps its marker (Victor, 2026-12-10):
+// a new session's arrow replaces the previous session's.
+var label openLb = na
 var int markedOpen = na
 int tOpen = timestamp("America/New_York", year(time, "America/New_York"), month(time, "America/New_York"), dayofmonth(time, "America/New_York"), 9, 30)
 if showOpenMark and time <= tOpen and time_close > tOpen and (na(markedOpen) or markedOpen != tOpen)
     markedOpen := tOpen
-    array.push(_op, label.new(bar_index, low, "OPEN", style = label.style_label_up, color = c_open, textcolor = f_txtcol(c_open), size = f_tagsize(tagSize)))
-    if array.size(_op) > openDays
-        label.delete(array.shift(_op))
+    if not na(openLb)
+        label.delete(openLb)
+    openLb := label.new(bar_index, low, "OPEN", style = label.style_label_up, color = c_open, textcolor = f_txtcol(c_open), size = f_tagsize(tagSize))
 
 // ── Level-cross arrows (1 per line) ───────────────────────────────
 // The first chart close THROUGH a level — previous close on one side,
 // this close on the other, the level itself unchanged between the two
-// bars (a level jumping past price at a roll is not a cross) — pins
-// one triangle at the level on that bar: green up for a close above,
-// red down for a close below. Each level value owns ONE arrow: it is
+// bars (a level jumping past price at a roll is not a cross) — marks
+// that bar with one triangle OUTSIDE the candle body: green up-triangle
+// at the bar's low for a close above, red down-triangle at its high
+// for a close below. Each level value owns ONE arrow: it is
 // deleted when the level rolls to a new value, and no second arrow is
 // drawn for the same value. Hidden lines (toggles, the weekly
 // distance gate) get no arrow.
@@ -456,7 +468,7 @@ if showArrows
             bool up = close[1] <= lv and close > lv
             bool dn = close[1] >= lv and close < lv
             if up or dn
-                array.set(xLb, i, label.new(bar_index, lv, "", style = up ? label.style_triangleup : label.style_triangledown, color = up ? c_low : c_high, size = size.small))
+                array.set(xLb, i, label.new(bar_index, up ? low : high, "", style = up ? label.style_triangleup : label.style_triangledown, color = up ? c_low : c_high, size = size.small))
                 array.set(xDone, i, true)
 
 // ── Crossing machines (HIGH / LOW, 10m closes) ────────────────────
