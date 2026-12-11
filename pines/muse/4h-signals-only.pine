@@ -1,6 +1,19 @@
 //@version=6
-// 4h-signals-only v2026.12.10.8 — version is in the indicator title too: if the chart legend
+// 4h-signals-only v2026.12.10.9 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
+// v2026.12.10.9: THE ARROW, FOUND AND FIXED + CROSS ARROWS (Victor, 2026-12-10).
+//   (1) OPEN MARKER ROOT CAUSE (bisected live on Victor's chart with a minimal test
+//   script): the time math was ALWAYS right — at the 09:30 candle the computed open
+//   equals the bar's start to the millisecond. The dead link was the once-per-day
+//   guard: markedOpen starts as na, and "markedOpen != tOpen" against a number
+//   returns na, so the branch could never run and the guard could never be set.
+//   The guard is now (na(markedOpen) or markedOpen != tOpen). The same dead pattern
+//   sat in the 4H frame reset below (frameKey) — fixed the same way, so the alert
+//   machines now actually reset at each frame roll, as designed. (2) CROSS ARROWS
+//   (Victor: "add arrow when it moves through a level and close below/above —
+//   1 arrow per line"): the first chart close through each level pins one triangle
+//   at the level — green up / red down — owned by that level value and deleted
+//   when the level rolls. Toggle in the Lines settings.
 // v2026.12.10.8: WEEKLY DISTANCE GATE (Victor, 2026-12-10: "if price is far away from
 //   weekly level we hide that, example 20% or so — NVDA is 27% away from PWH so stretching
 //   the chart"). PWH / PWL are not drawn when the current price is farther than the
@@ -81,7 +94,7 @@
 //   • Tags carry the price, so the level can be checked at a glance.
 //   • The 4H values are read settled [1] so the lines never repaint mid-candle.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-signals-only · v2026.12.10.8", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-signals-only · v2026.12.10.9", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 extend_h = input.int(4, "Extend lines past the candle close (hours)", minval = 0, maxval = 24, tooltip = "How far the lines reach past the current 4H candle's close, so the tags stay readable.")
 extendLeft_h = input.int(24, "Extend lines to the left (hours)", minval = 0, maxval = 96, tooltip = "Every line starts this many hours BEFORE the prior candle's open, so the levels run back over the earlier price action. 0 = start at the tracked candle, as before.")
@@ -132,6 +145,7 @@ hideWeeklyPct = input.float(20.0, "Hide PWH / PWL farther than % from price", mi
 tagSize    = input.string("Normal", "Tag text size", options = ["Tiny", "Small", "Normal", "Large", "Huge"], group = gL, tooltip = "Font size of every line tag. Same size words as the old HUD.")
 showOpenMark = input.bool(true, "OPEN — arrow at the regular-session open candle", group = gL, tooltip = "One amber OPEN arrow under the first chart bar that contains the 09:30 ET regular open, each session — so the open candle is findable on a 24h chart.")
 openDays   = input.int(10, "Open markers to keep (days)", minval = 1, maxval = 50, group = gL, tooltip = "How many past sessions keep their OPEN arrow.")
+showArrows = input.bool(true, "Arrows — a close through a level (1 per line)", group = gL, tooltip = "One triangle pinned at the level on the first candle that closes through it: green up for a close above, red down for a close below. Removed when the level rolls to a new value. Hidden lines get no arrow.")
 
 // ── Signal alerts (prior-4H HIGH & LOW only) ──────────────────────
 // Fire a webhook-ready alert on every 10m close that crosses the prior 4H
@@ -398,11 +412,49 @@ if barstate.islast and not na(pH) and not na(pL) and not na(pC) and not na(tPrio
 var label[] _op = array.new_label()
 var int markedOpen = na
 int tOpen = timestamp("America/New_York", year(time, "America/New_York"), month(time, "America/New_York"), dayofmonth(time, "America/New_York"), 9, 30)
-if showOpenMark and time <= tOpen and time_close > tOpen and markedOpen != tOpen
+if showOpenMark and time <= tOpen and time_close > tOpen and (na(markedOpen) or markedOpen != tOpen)
     markedOpen := tOpen
     array.push(_op, label.new(bar_index, low, "OPEN", style = label.style_label_up, color = c_open, textcolor = f_txtcol(c_open), size = f_tagsize(tagSize)))
     if array.size(_op) > openDays
         label.delete(array.shift(_op))
+
+// ── Level-cross arrows (1 per line) ───────────────────────────────
+// The first chart close THROUGH a level — previous close on one side,
+// this close on the other, the level itself unchanged between the two
+// bars (a level jumping past price at a roll is not a cross) — pins
+// one triangle at the level on that bar: green up for a close above,
+// red down for a close below. Each level value owns ONE arrow: it is
+// deleted when the level rolls to a new value, and no second arrow is
+// drawn for the same value. Hidden lines (toggles, the weekly
+// distance gate) get no arrow.
+var float[] xLv   = array.from(na, na, na, na, na, na, na, na)
+var bool[]  xDone = array.from(false, false, false, false, false, false, false, false)
+var label[] xLb   = array.new_label()
+if barstate.isfirst
+    for i = 0 to 7
+        array.push(xLb, na)
+float[] lvNow = array.from(pH, pL, pC, pdh, pdl, pwh, pwl, orbMid)
+bool wGateH = hideWeeklyPct > 0 and not na(pwh) and close != 0 and math.abs(pwh - close) / close * 100 > hideWeeklyPct
+bool wGateL = hideWeeklyPct > 0 and not na(pwl) and close != 0 and math.abs(pwl - close) / close * 100 > hideWeeklyPct
+bool[] lvOn = array.from(showHigh, showLow, showClose, showPDH, showPDL, showPWH and not wGateH, showPWL and not wGateL, showOrbMid)
+if showArrows
+    for i = 0 to 7
+        float lv = array.get(lvNow, i)
+        float lvPrev = array.get(xLv, i)
+        bool chg = na(lv) or na(lvPrev) or lv != lvPrev
+        if chg
+            label old = array.get(xLb, i)
+            if not na(old)
+                label.delete(old)
+                array.set(xLb, i, na)
+            array.set(xDone, i, false)
+            array.set(xLv, i, lv)
+        if not chg and array.get(lvOn, i) and not array.get(xDone, i) and not na(close[1])
+            bool up = close[1] <= lv and close > lv
+            bool dn = close[1] >= lv and close < lv
+            if up or dn
+                array.set(xLb, i, label.new(bar_index, lv, "", style = up ? label.style_triangleup : label.style_triangledown, color = up ? c_low : c_high, size = size.small))
+                array.set(xDone, i, true)
 
 // ── Crossing machines (HIGH / LOW, 10m closes) ────────────────────
 // Runs on every bar: each NEW completed 10m bar steps the state
@@ -423,7 +475,7 @@ var bool lostL = false
 // fourh_reject on every name).
 var int _sigFrame = na
 
-if not na(tPriorOpen) and tPriorOpen != frameKey
+if not na(tPriorOpen) and (na(frameKey) or tPriorOpen != frameKey)
     frameKey := tPriorOpen
     sideH := 0
     lostH := false
