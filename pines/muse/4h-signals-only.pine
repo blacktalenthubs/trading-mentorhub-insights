@@ -1,0 +1,370 @@
+//@version=6
+// 4h-signals-only v2026.12.10.1 — version is in the indicator title too: if the chart legend
+// does not show this exact version, the chart is running an older copy.
+// v2026.12.10.1: SLIM REBUILD (Victor, 2026-12-10: "the only thing i want to see"). The chart
+//   now shows ONLY these lines — nothing else:
+//     • HIGH / LOW / CLOSE of the most recent COMPLETED 4H candle (extended-hours series,
+//       the 24h grid — the frame rolls every 4 hours, day and night; v2026.12.01.2 behaviour).
+//     • PDH / PDL — prior-day high / low, REGULAR SESSION only (locked to RTH; roll at the
+//       RTH close, held overnight).
+//     • PWH / PWL — prior-week high / low (extended-hours series), drawn as rails like
+//       PDH / PDL (v2026.12.01.3 behaviour).
+//   REMOVED in this rebuild: the OPEN frame line, RANGE (mother candle) lines, the 2nd prior
+//   candle lines, SWING high / low, the overnight GAP zone, MORNING high / low rails, the
+//   STOP lines, and the whole HUD (range / trend / sentiment / VIX / gap / 10Y rows).
+//   ALERTS: kept, and now HIGH / LOW only (RANGE is gone) — the same fourh_breakup /
+//   fourh_breakdn / fourh_reclaim / fourh_reject webhook payloads on completed 10m closes,
+//   the same min-stop-distance gate, the same first-bar-of-frame suppression. The toggle
+//   in the Signal alerts settings switches them off.
+//   Built from v2026.12.01.4; every removed feature's history lives in that build's header.
+// ─────────────────────────────────────────────────────────────────────────────
+// WHAT THE LINES MEAN
+//   • HIGH (red) / LOW (green) / CLOSE (dark gray): the last completed 4H candle's levels,
+//     drawn from that candle's open through the candle now forming. When a 4H candle closes,
+//     the lines move to it — it becomes the tracked candle — and so on, candle after candle.
+//     The current candle is traded against the prior candle, nothing else.
+//   • The tags name the LINE, never a direction: there is no trade until price interacts —
+//     a break or a reclaim at the line decides, and the same line can produce either side.
+//   • CONFLUENCE: when a frame line sits within 0.1% of PDH / PDL / PWH / PWL, the tag says
+//     so — "HIGH 1728.46 + PWH". Toggle in the settings.
+//   • MERGED LINES: when the candle's own values coincide within 0.1% — the close at the
+//     low, say — only ONE line is drawn, tagged with both names: "LOW + CLOSE 1728.46".
+//     No stacked lines, no double tags. Lines are drawn only when needed.
+//   • PDH / PDL / PWH / PWL draw as their own rails, skipped when a frame line already sits
+//     on the level (the confluence tag there already says it). They always draw — no
+//     distance gate — and their tags show the % away from price.
+//   • Tags carry the price, so the level can be checked at a glance.
+//   • The 4H values are read settled [1] so the lines never repaint mid-candle.
+// ─────────────────────────────────────────────────────────────────────────────
+indicator("4h-signals-only · v2026.12.10.1", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
+
+extend_h = input.int(4, "Extend lines past the candle close (hours)", minval = 0, maxval = 24, tooltip = "How far the lines reach past the current 4H candle's close, so the tags stay readable.")
+showConf = input.bool(true, "Tag confluence with PDH / PDL / PWH / PWL", tooltip = "When a prior-4H line sits within 0.1% of the prior day's or prior week's high/low, the tag names it.")
+
+// Every line can be hidden, restyled (solid / dashed / dotted) and
+// re-weighted (width 1–10) in the settings — checkbox, style and
+// width sit on one row per line. A merged line takes the settings of
+// its highest-priority VISIBLE member and is tagged with the visible
+// names only; hide every member and the line is not drawn at all.
+gL = "Lines — show / hide · style · width"
+showHigh   = input.bool(true,  "HIGH",  inline = "lh", group = gL)
+styleHigh  = input.string("solid",  "", options = ["solid", "dashed", "dotted"], inline = "lh", group = gL)
+widthHigh  = input.int(2, "", minval = 1, maxval = 10, inline = "lh", group = gL)
+showLow    = input.bool(true,  "LOW",   inline = "ll", group = gL)
+styleLow   = input.string("solid",  "", options = ["solid", "dashed", "dotted"], inline = "ll", group = gL)
+widthLow   = input.int(2, "", minval = 1, maxval = 10, inline = "ll", group = gL)
+showClose  = input.bool(true,  "CLOSE", inline = "lc", group = gL)
+styleClose = input.string("solid",  "", options = ["solid", "dashed", "dotted"], inline = "lc", group = gL)
+widthClose = input.int(1, "", minval = 1, maxval = 10, inline = "lc", group = gL)
+// PDH / PDL — prior-day REGULAR-SESSION rails, kept alive on a 24h chart; roll at the RTH close.
+// Drawn the SAME way as the 4H frame lines: a segment from the frame open through tEnd.
+showPDH    = input.bool(true,  "PDH — prior-day RTH high", inline = "lpdh", group = gL, tooltip = "Prior-day REGULAR-SESSION high, kept drawn on a 24h / extended chart. Rolls the moment the regular session closes, not at the next open.")
+stylePDH   = input.string("dotted", "", options = ["solid", "dashed", "dotted"], inline = "lpdh", group = gL)
+widthPDH   = input.int(2, "", minval = 1, maxval = 10, inline = "lpdh", group = gL)
+showPDL    = input.bool(true,  "PDL — prior-day RTH low", inline = "lpdl", group = gL, tooltip = "Prior-day REGULAR-SESSION low, kept drawn on a 24h / extended chart. Rolls the moment the regular session closes, not at the next open.")
+stylePDL   = input.string("dotted", "", options = ["solid", "dashed", "dotted"], inline = "lpdl", group = gL)
+widthPDL   = input.int(2, "", minval = 1, maxval = 10, inline = "lpdl", group = gL)
+c_pdh      = input.color(#EF5350, "PDH colour", inline = "cpd", group = gL)
+c_pdl      = input.color(#26A69A, "PDL colour", inline = "cpd", group = gL)
+// PWH / PWL — prior-WEEK high / low rails, drawn the SAME way as PDH / PDL and, like them,
+// never distance-gated. The weekly values come off the extended-hours ticker, with the frame.
+showPWH    = input.bool(true,  "PWH — prior-week high", inline = "lpwh", group = gL, tooltip = "Prior week's high (extended-hours series), drawn as its own rail like PDH. Always drawn — no distance gate.")
+stylePWH   = input.string("dotted", "", options = ["solid", "dashed", "dotted"], inline = "lpwh", group = gL)
+widthPWH   = input.int(2, "", minval = 1, maxval = 10, inline = "lpwh", group = gL)
+showPWL    = input.bool(true,  "PWL — prior-week low", inline = "lpwl", group = gL, tooltip = "Prior week's low (extended-hours series), drawn as its own rail like PDL. Always drawn — no distance gate.")
+stylePWL   = input.string("dotted", "", options = ["solid", "dashed", "dotted"], inline = "lpwl", group = gL)
+widthPWL   = input.int(2, "", minval = 1, maxval = 10, inline = "lpwl", group = gL)
+c_pwh      = input.color(#C62828, "PWH colour", inline = "cpw", group = gL)
+c_pwl      = input.color(#00897B, "PWL colour", inline = "cpw", group = gL)
+tagSize    = input.string("Normal", "Tag text size", options = ["Tiny", "Small", "Normal", "Large", "Huge"], group = gL, tooltip = "Font size of every line tag. Same size words as the old HUD.")
+
+// ── Signal alerts (prior-4H HIGH & LOW only) ──────────────────────
+// Fire a webhook-ready alert on every 10m close that crosses the prior 4H
+// HIGH or LOW. Break (go-with) and sweep-reclaim / reject (fade) are both
+// emitted, judged on the CLOSE (so a gap-through still fires), and a level
+// re-arms the instant it crosses back — the crossing machine alternates by
+// design. Bind ONE alert per symbol on this indicator with "Any alert() call"
+// and point the webhook at /tv/webhook. HIGH / LOW only — CLOSE and the
+// daily / weekly rails are drawing context, never signals.
+gA = "Signal alerts (webhook)"
+alertsOn = input.bool(true, "Send break / fade alerts (prior-4H high & low)", group = gA, tooltip = "ON = emit an alert() on each 10m close that breaks or reclaims/rejects the prior 4H high/low. Break of a low → SHORT (stop = forming high); reclaim of a low → LONG (stop = forming low); break of a high → LONG (stop = forming low); reject of a high → SHORT (stop = forming high).")
+minStopPct = input.float(0.10, "Min stop distance (%)", minval = 0.0, step = 0.01, group = gA, tooltip = "A signal is SKIPPED when its stop (the forming 4H candle's far extreme) sits closer than this % to entry. Right at a 4H roll the forming candle has barely any range, so its extreme ≈ price → a near-zero stop and absurd R (e.g. a 'stop 0.01% away' card). 0.10% drops those degenerate signals at the source. Set 0 to disable.")
+
+c_high  = #FF0000
+c_low   = #43A047
+c_close = #424242
+confPct = 0.1  // shared tolerance %: confluence tags + merging the candle's own lines
+f_txtcol(color c) => (color.r(c) * 0.299 + color.g(c) * 0.587 + color.b(c) * 0.114) > 150 ? color.black : color.white
+f_lstyle(string s) => s == "dashed" ? line.style_dashed : s == "dotted" ? line.style_dotted : line.style_solid
+f_tagsize(string s) => s == "Tiny" ? size.tiny : s == "Small" ? size.small : s == "Large" ? size.large : s == "Huge" ? size.huge : size.normal
+
+// One step of a level's crossing state machine, fed with completed
+// 10m closes. Returns [new side, new lost flag, reclaimed?, crossed?]:
+// the first close across the level is the LOSS, the next close back
+// across it is the RECLAIM, then the cycle restarts.
+f_flip(int side, bool lost, float price, float level) =>
+    int ns = price > level ? 1 : price < level ? -1 : side
+    bool flip = side != 0 and ns != 0 and ns != side
+    bool rec = flip and lost
+    bool nlost = flip ? not lost : lost
+    [ns, nlost, rec, flip]
+
+// Build a /tv/webhook-ready JSON payload for one signal. Prices are strings
+// (the adapter casts them); symbol + exchange are split so normalize_symbol
+// can strip the prefix. Targets are omitted — the webhook computes them from
+// entry + stop + direction.
+f_sigJSON(string ruleName, string dir, float entryP, float stopP) =>
+    '{"symbol":"' + syminfo.ticker + '","exchange":"' + syminfo.prefix + '","price":"' + str.tostring(entryP, format.mintick) + '","rule":"' + ruleName + '","direction":"' + dir + '","interval":"10","entry":"' + str.tostring(entryP, format.mintick) + '","stop":"' + str.tostring(stopP, format.mintick) + '"}'
+
+// A signal is only valid when its stop sits a real distance from entry. At a 4H
+// roll the forming candle's extreme (the stop) is ~= price, so the stop is a few
+// ticks away and the implied R is nonsense — this gate skips those. Doubles as the
+// na guard (replaces the old `not na(stopP)` checks at each alert site).
+f_okStop(float entryP, float stopP) => not na(entryP) and not na(stopP) and entryP != 0.0 and (math.abs(entryP - stopP) / math.abs(entryP)) * 100.0 >= minStopPct
+
+// Prior completed 4H candle's HIGH/LOW/CLOSE and its open time, plus the
+// forming candle's close time — settled [1] + lookahead, the same idiom as
+// 4h-prior-rails and day-signals.
+tid = syminfo.tickerid
+// Two tickers. The EXTENDED-hours ticker carries the 4H frame, so the frame
+// is always the most recent completed 4H candle on the 24h grid, whatever
+// session the chart itself shows (v2026.12.01.2). The REGULAR-session ticker
+// carries PDH / PDL below — regular-session levels by definition.
+rthTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
+extTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.extended)
+[pH, pL, pC, tPriorOpen, tClose] = request.security(extTkr, "240", [high[1], low[1], close[1], time[1], time_close], lookahead = barmerge.lookahead_on)
+// The FORMING 4H candle's live extremes (the alert stops) — read unshifted
+// with lookahead_on; only used for the alert payloads.
+[fH, fL] = request.security(extTkr, "240", [high, low], lookahead = barmerge.lookahead_on)
+// The last COMPLETED 10-minute bar (the alert feed) — judged on 10m closes
+// on any chart timeframe. No bar time is fetched with it: in live testing
+// the security-fetched time[1] came back na and silently stopped the
+// machines from ever stepping (v2026.11.22.21) — the machines step on the
+// bar's own close / low / high changing instead.
+[c10, l10, h10] = request.security(tid, "10", [close[1], low[1], high[1]], lookahead = barmerge.lookahead_on)
+
+// Prior-day high/low from the REGULAR SESSION only, so the RTH context survives on a 24h /
+// extended-hours chart (the chart ticker `tid` would fold in pre/post-market prints). The level
+// holds the last RTH session's H/L and rolls the instant a new regular session CLOSES (16:00 ET),
+// NOT at the next open — so overnight you keep the session that just finished.
+//   • during RTH:  prior completed RTH day (locked [1], no repaint)
+//   • once closed: today's just-closed RTH day, held through the overnight + pre-market, then
+//                  seamlessly becomes "prior" when the next RTH day opens.
+[pdH1, pdL1]             = request.security(rthTkr, "D", [high[1], low[1]],       lookahead = barmerge.lookahead_on)
+[pdH0, pdL0, rthCloseT]  = request.security(rthTkr, "D", [high, low, time_close], lookahead = barmerge.lookahead_on)
+rthClosed = not na(rthCloseT) and time >= rthCloseT
+pdh = rthClosed ? pdH0 : pdH1
+pdl = rthClosed ? pdL0 : pdL1
+// Prior week high/low — extended-hours ticker, with the frame (v2026.12.01.3).
+pwh = request.security(extTkr, "W", high[1], lookahead = barmerge.lookahead_on)
+pwl = request.security(extTkr, "W", low[1],  lookahead = barmerge.lookahead_on)
+
+// " + PDH + PWL" style suffix for a price sitting within 0.1% of a
+// confluence level; empty when nothing stacks.
+f_conf(float price) =>
+    string s = ""
+    if showConf
+        if not na(pdh) and math.abs(price - pdh) / price * 100 <= confPct
+            s += " + PDH"
+        if not na(pdl) and math.abs(price - pdl) / price * 100 <= confPct
+            s += " + PDL"
+        if not na(pwh) and math.abs(price - pwh) / price * 100 <= confPct
+            s += " + PWH"
+        if not na(pwl) and math.abs(price - pwl) / price * 100 <= confPct
+            s += " + PWL"
+    s
+
+// % distance of a level from the current price, for the rail tags
+// ("PDL 702.75 (0.2%)"). The rails always draw — this is display only.
+f_proxTag(float price) => na(price) or close == 0 ? "" : " (" + str.tostring(math.abs(price - close) / close * 100, "0.0") + "%)"
+
+// ── draw — rebuilt on the last bar (delete-then-redraw, the house pattern) ──
+var line[]  _ln = array.new_line()
+var label[] _lb = array.new_label()
+if barstate.islast and not na(pH) and not na(pL) and not na(pC) and not na(tPriorOpen) and not na(tClose)
+    if array.size(_ln) > 0
+        for i = 0 to array.size(_ln) - 1
+            line.delete(array.get(_ln, i))
+        array.clear(_ln)
+    if array.size(_lb) > 0
+        for i = 0 to array.size(_lb) - 1
+            label.delete(array.get(_lb, i))
+        array.clear(_lb)
+    // Lines reach the LIVE price area: extend from the later of the candle's own
+    // close time and the chart's current bar close, plus the extend hours
+    // (v2026.11.29.2), so the tags sit at the price area in and out of the session.
+    int tEnd = math.max(tClose, time_close) + extend_h * 3600 * 1000
+    // Draw HIGH / LOW / CLOSE, merging any whose values coincide (within
+    // confPct of the group's first price) into ONE line tagged with every
+    // name it carries, in HIGH, LOW, CLOSE order. The merged line sits at
+    // its highest-priority member (HIGH first, CLOSE last) and takes its
+    // colour / width. Lines are drawn only when needed — no stacked duplicates.
+    string[] nm = array.from("HIGH", "LOW", "CLOSE")
+    float[]  pr = array.from(pH, pL, pC)
+    color[]  cl = array.from(c_high, c_low, c_close)
+    int[]    wd = array.from(widthHigh, widthLow, widthClose)
+    bool[]   en = array.from(showHigh, showLow, showClose)
+    string[] sy = array.from(styleHigh, styleLow, styleClose)
+    int[]    ix = array.from(0, 1, 2)
+    for i = 0 to 1
+        for j = 0 to 1 - i
+            if array.get(pr, array.get(ix, j)) > array.get(pr, array.get(ix, j + 1))
+                int tmp = array.get(ix, j)
+                array.set(ix, j, array.get(ix, j + 1))
+                array.set(ix, j + 1, tmp)
+    int g = 0
+    // prices of the drawn frame groups, remembered so a rail landing on one
+    // is skipped (the frame tag already names it via confluence)
+    float[] grpPriceArr = array.new_float()
+    while g < 3
+        int firstIx = array.get(ix, g)
+        float gPrice = array.get(pr, firstIx)
+        int[] members = array.new_int()
+        array.push(members, firstIx)
+        int h = g + 1
+        while h < 3 and math.abs(array.get(pr, array.get(ix, h)) - gPrice) / gPrice * 100 <= confPct
+            array.push(members, array.get(ix, h))
+            h += 1
+        // visible members only — a merged line answers to the
+        // highest-priority member that is switched on
+        int[] emembers = array.new_int()
+        for m = 0 to array.size(members) - 1
+            if array.get(en, array.get(members, m))
+                array.push(emembers, array.get(members, m))
+        if array.size(emembers) > 0
+            int rep = array.get(emembers, 0)
+            bool hasH = false
+            bool hasL = false
+            for m = 0 to array.size(emembers) - 1
+                int mi = array.get(emembers, m)
+                if mi < rep
+                    rep := mi
+                if mi == 0
+                    hasH := true
+                if mi == 1
+                    hasL := true
+            string tag = ""
+            for p = 0 to 2
+                bool inp = false
+                for m = 0 to array.size(emembers) - 1
+                    if array.get(emembers, m) == p
+                        inp := true
+                if inp
+                    tag += (tag == "" ? "" : " + ") + array.get(nm, p)
+            float repPrice = array.get(pr, rep)
+            tag += " " + str.tostring(repPrice, format.mintick) + f_conf(repPrice)
+            string st = hasH ? label.style_label_up : hasL ? label.style_label_down : label.style_label_left
+            array.push(_ln, line.new(tPriorOpen, repPrice, tEnd, repPrice, xloc = xloc.bar_time, color = array.get(cl, rep), width = array.get(wd, rep), style = f_lstyle(array.get(sy, rep))))
+            array.push(_lb, label.new(tEnd, repPrice, tag, xloc = xloc.bar_time, style = st, color = array.get(cl, rep), textcolor = f_txtcol(array.get(cl, rep)), size = f_tagsize(tagSize)))
+            array.push(grpPriceArr, repPrice)
+        g := h
+    // PDH / PDL / PWH / PWL rails — drawn the SAME way as the frame lines (a
+    // segment from the frame open through tEnd). A rail is SKIPPED when a
+    // frame line already sits on it (within confPct) — it's already tagged
+    // " + PDH" / " + PWL" there, so no stacked lines.
+    if showPDH and not na(pdh)
+        bool drawPDH = true
+        if array.size(grpPriceArr) > 0
+            for k = 0 to array.size(grpPriceArr) - 1
+                if math.abs(pdh - array.get(grpPriceArr, k)) / array.get(grpPriceArr, k) * 100 <= confPct
+                    drawPDH := false
+        if drawPDH
+            array.push(_ln, line.new(tPriorOpen, pdh, tEnd, pdh, xloc = xloc.bar_time, color = c_pdh, width = widthPDH, style = f_lstyle(stylePDH)))
+            array.push(_lb, label.new(tEnd, pdh, "PDH " + str.tostring(pdh, format.mintick) + f_proxTag(pdh), xloc = xloc.bar_time, style = label.style_label_left, color = c_pdh, textcolor = f_txtcol(c_pdh), size = f_tagsize(tagSize)))
+    if showPDL and not na(pdl)
+        bool drawPDL = true
+        if array.size(grpPriceArr) > 0
+            for k = 0 to array.size(grpPriceArr) - 1
+                if math.abs(pdl - array.get(grpPriceArr, k)) / array.get(grpPriceArr, k) * 100 <= confPct
+                    drawPDL := false
+        if drawPDL
+            array.push(_ln, line.new(tPriorOpen, pdl, tEnd, pdl, xloc = xloc.bar_time, color = c_pdl, width = widthPDL, style = f_lstyle(stylePDL)))
+            array.push(_lb, label.new(tEnd, pdl, "PDL " + str.tostring(pdl, format.mintick) + f_proxTag(pdl), xloc = xloc.bar_time, style = label.style_label_left, color = c_pdl, textcolor = f_txtcol(c_pdl), size = f_tagsize(tagSize)))
+    if showPWH and not na(pwh)
+        bool drawPWH = true
+        if array.size(grpPriceArr) > 0
+            for k = 0 to array.size(grpPriceArr) - 1
+                if math.abs(pwh - array.get(grpPriceArr, k)) / array.get(grpPriceArr, k) * 100 <= confPct
+                    drawPWH := false
+        if drawPWH
+            array.push(_ln, line.new(tPriorOpen, pwh, tEnd, pwh, xloc = xloc.bar_time, color = c_pwh, width = widthPWH, style = f_lstyle(stylePWH)))
+            array.push(_lb, label.new(tEnd, pwh, "PWH " + str.tostring(pwh, format.mintick) + f_proxTag(pwh), xloc = xloc.bar_time, style = label.style_label_left, color = c_pwh, textcolor = f_txtcol(c_pwh), size = f_tagsize(tagSize)))
+    if showPWL and not na(pwl)
+        bool drawPWL = true
+        if array.size(grpPriceArr) > 0
+            for k = 0 to array.size(grpPriceArr) - 1
+                if math.abs(pwl - array.get(grpPriceArr, k)) / array.get(grpPriceArr, k) * 100 <= confPct
+                    drawPWL := false
+        if drawPWL
+            array.push(_ln, line.new(tPriorOpen, pwl, tEnd, pwl, xloc = xloc.bar_time, color = c_pwl, width = widthPWL, style = f_lstyle(stylePWL)))
+            array.push(_lb, label.new(tEnd, pwl, "PWL " + str.tostring(pwl, format.mintick) + f_proxTag(pwl), xloc = xloc.bar_time, style = label.style_label_left, color = c_pwl, textcolor = f_txtcol(c_pwl), size = f_tagsize(tagSize)))
+
+// ── Crossing machines (HIGH / LOW, 10m closes) ────────────────────
+// Runs on every bar: each NEW completed 10m bar steps the state
+// machines once. State resets when the 4H frame rolls (a new prior
+// candle = a new set of levels). These drive the ALERTS only — there
+// are no on-chart arrows.
+var int frameKey = na
+var float lastC10 = na
+var float lastL10 = na
+var float lastH10 = na
+var int sideH = 0
+var bool lostH = false
+var int sideL = 0
+var bool lostL = false
+// The 4H frame the LAST signal step ran against. On the first 10m bar of a NEW frame
+// every prior-4H level jumps, and the crossing machines are mid-reset — that first bar
+// is suppressed so a level jumping past price can't fake a flip (the 00:00-ET phantom
+// fourh_reject on every name).
+var int _sigFrame = na
+
+if not na(tPriorOpen) and tPriorOpen != frameKey
+    frameKey := tPriorOpen
+    sideH := 0
+    lostH := false
+    sideL := 0
+    lostL := false
+    lastC10 := na
+    lastL10 := na
+    lastH10 := na
+
+// Each NEW completed 10m bar: step the lost → reclaim machines. A new
+// completed bar is recognised by its close / low / high differing from
+// the last sampled one — no fetched bar time is involved (see the
+// fetch note above).
+if not na(c10) and not na(pH) and not na(pL) and (na(lastC10) or c10 != lastC10 or l10 != lastL10 or h10 != lastH10)
+    lastC10 := c10
+    lastL10 := l10
+    lastH10 := h10
+    [nsH, nlH, recH, flipH] = f_flip(sideH, lostH, c10, pH)
+    sideH := nsH
+    lostH := nlH
+    [nsL, nlL, recL, flipL] = f_flip(sideL, lostL, c10, pL)
+    sideL := nsL
+    lostL := nlL
+    // First 10m step of a new 4H frame? If so, the levels just jumped and the machines
+    // only just re-established their sides — suppress alerts for this one bar so a level
+    // crossing past price at the roll can't fire a phantom signal. A real flip needs a
+    // side to be established first, so nothing genuine is lost on bar one.
+    bool _firstOfFrame = na(_sigFrame) or tPriorOpen != _sigFrame
+    _sigFrame := tPriorOpen
+    // Signal alerts — prior-4H HIGH & LOW only, through the break/reclaim machine.
+    // Break = go-with (close through the level); reclaim / reject = fade (close back
+    // across). Stop is the forming 4H candle's far extreme: HIGH for shorts, LOW for longs.
+    if alertsOn and not _firstOfFrame
+        // Prior-4H LOW  (f_okStop = real stop distance AND the na guard)
+        if flipL
+            if nsL == -1 and f_okStop(c10, fH)
+                // closed below the prior 4H low → break down (go-with SHORT), stop = forming high
+                alert(f_sigJSON("fourh_breakdn", "SHORT", c10, fH), alert.freq_once_per_bar)
+            else if nsL == 1 and f_okStop(c10, fL)
+                // reclaimed back above the prior 4H low → sweep-reclaim (fade LONG), stop = forming low
+                alert(f_sigJSON("fourh_reclaim", "BUY", c10, fL), alert.freq_once_per_bar)
+        // Prior-4H HIGH
+        if flipH
+            if nsH == 1 and f_okStop(c10, fL)
+                // closed above the prior 4H high → break up (go-with LONG), stop = forming low
+                alert(f_sigJSON("fourh_breakup", "BUY", c10, fL), alert.freq_once_per_bar)
+            else if nsH == -1 and f_okStop(c10, fH)
+                // rejected back below the prior 4H high → failed break (fade SHORT), stop = forming high
+                alert(f_sigJSON("fourh_reject", "SHORT", c10, fH), alert.freq_once_per_bar)
