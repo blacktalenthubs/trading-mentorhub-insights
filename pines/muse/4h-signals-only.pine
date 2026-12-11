@@ -1,6 +1,12 @@
 //@version=6
-// 4h-signals-only v2026.12.10.3 — version is in the indicator title too: if the chart legend
+// 4h-signals-only v2026.12.10.4 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
+// v2026.12.10.4: OPEN MARKER (Victor, 2026-12-10: "when am on a 24h charts, hard for me to
+//   know the regular session open candle — maybe we put an arrow to the open candle in
+//   regular sessions?"). The first chart bar that CONTAINS each regular session's open
+//   (09:30 ET) now gets one amber "OPEN" arrow under its low — on a 4H chart that is the
+//   08:00 ET candle, the open lives inside it. Keeps the last 10 sessions (setting),
+//   toggle in the Lines settings. Display only.
 // v2026.12.10.3: MID LINE ADDED (Victor, 2026-12-10: "add that midpoint to the pine let me
 //   eyeball it on charts"). The tracked candle gains a fourth member — MID, the midpoint of
 //   the prior 4H candle ((HIGH + LOW) / 2), drawn dashed by default. It joins the frame
@@ -52,7 +58,7 @@
 //   • Tags carry the price, so the level can be checked at a glance.
 //   • The 4H values are read settled [1] so the lines never repaint mid-candle.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-signals-only · v2026.12.10.3", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-signals-only · v2026.12.10.4", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 extend_h = input.int(4, "Extend lines past the candle close (hours)", minval = 0, maxval = 24, tooltip = "How far the lines reach past the current 4H candle's close, so the tags stay readable.")
 extendLeft_h = input.int(24, "Extend lines to the left (hours)", minval = 0, maxval = 96, tooltip = "Every line starts this many hours BEFORE the prior candle's open, so the levels run back over the earlier price action. 0 = start at the tracked candle, as before.")
@@ -98,6 +104,8 @@ widthPWL   = input.int(2, "", minval = 1, maxval = 10, inline = "lpwl", group = 
 c_pwh      = input.color(#C62828, "PWH colour", inline = "cpw", group = gL)
 c_pwl      = input.color(#00897B, "PWL colour", inline = "cpw", group = gL)
 tagSize    = input.string("Normal", "Tag text size", options = ["Tiny", "Small", "Normal", "Large", "Huge"], group = gL, tooltip = "Font size of every line tag. Same size words as the old HUD.")
+showOpenMark = input.bool(true, "OPEN — arrow at the regular-session open candle", group = gL, tooltip = "One amber OPEN arrow under the first chart bar that contains the 09:30 ET regular open, each session — so the open candle is findable on a 24h chart.")
+openDays   = input.int(10, "Open markers to keep (days)", minval = 1, maxval = 50, group = gL, tooltip = "How many past sessions keep their OPEN arrow.")
 
 // ── Signal alerts (prior-4H HIGH & LOW only) ──────────────────────
 // Fire a webhook-ready alert on every 10m close that crosses the prior 4H
@@ -115,6 +123,7 @@ c_high  = #FF0000
 c_low   = #43A047
 c_close = #424242
 c_mid   = #78909C
+c_open  = #FFA726
 confPct = 0.1  // confluence tolerance %: the " + PDH" tags and the rail skip check (the frame merge has its own mergePct input)
 f_txtcol(color c) => (color.r(c) * 0.299 + color.g(c) * 0.587 + color.b(c) * 0.114) > 150 ? color.black : color.white
 f_lstyle(string s) => s == "dashed" ? line.style_dashed : s == "dotted" ? line.style_dotted : line.style_solid
@@ -173,7 +182,7 @@ extTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.extended)
 //   • once closed: today's just-closed RTH day, held through the overnight + pre-market, then
 //                  seamlessly becomes "prior" when the next RTH day opens.
 [pdH1, pdL1]             = request.security(rthTkr, "D", [high[1], low[1]],       lookahead = barmerge.lookahead_on)
-[pdH0, pdL0, rthCloseT]  = request.security(rthTkr, "D", [high, low, time_close], lookahead = barmerge.lookahead_on)
+[pdH0, pdL0, rthCloseT, rthOpenT] = request.security(rthTkr, "D", [high, low, time_close, time], lookahead = barmerge.lookahead_on)
 rthClosed = not na(rthCloseT) and time >= rthCloseT
 pdh = rthClosed ? pdH0 : pdH1
 pdl = rthClosed ? pdL0 : pdL1
@@ -324,6 +333,20 @@ if barstate.islast and not na(pH) and not na(pL) and not na(pC) and not na(tPrio
         if drawPWL
             array.push(_ln, line.new(tStart, pwl, tEnd, pwl, xloc = xloc.bar_time, color = c_pwl, width = widthPWL, style = f_lstyle(stylePWL)))
             array.push(_lb, label.new(tEnd, pwl, "PWL " + str.tostring(pwl, format.mintick) + f_proxTag(pwl), xloc = xloc.bar_time, style = label.style_label_left, color = c_pwl, textcolor = f_txtcol(c_pwl), size = f_tagsize(tagSize)))
+
+// ── Regular-session OPEN marker ───────────────────────────────────
+// The first chart bar that CONTAINS the session's open (bar start <=
+// 09:30 ET < bar close) gets the arrow — on a 15m chart that is the
+// 09:30 bar itself, on a 4H chart the 08:00 ET candle that holds it.
+// One marker per session (markedOpen remembers the session already
+// marked); the oldest is dropped past the keep-days setting.
+var label[] _op = array.new_label()
+var int markedOpen = na
+if showOpenMark and not na(rthOpenT) and time <= rthOpenT and time_close > rthOpenT and markedOpen != rthOpenT
+    markedOpen := rthOpenT
+    array.push(_op, label.new(bar_index, low, "OPEN", style = label.style_label_up, color = c_open, textcolor = f_txtcol(c_open), size = size.small))
+    if array.size(_op) > openDays
+        label.delete(array.shift(_op))
 
 // ── Crossing machines (HIGH / LOW, 10m closes) ────────────────────
 // Runs on every bar: each NEW completed 10m bar steps the state
