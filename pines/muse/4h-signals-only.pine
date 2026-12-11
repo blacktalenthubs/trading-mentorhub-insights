@@ -1,6 +1,13 @@
 //@version=6
-// 4h-signals-only v2026.12.11.3 — version is in the indicator title too: if the chart legend
+// 4h-signals-only v2026.12.11.4 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
+// v2026.12.11.4: STOP LINE SPANS LIKE EVERY OTHER LINE (Victor,
+//   2026-12-11, on his NVDA 15m chart: "stop line is shorter than
+//   others — all lines same length and tags stay at same point").
+//   The stop line now runs tStart → tEnd exactly like the frame lines
+//   and rails, its tag at the same tEnd. It had started at tClose
+//   (the frame open), which left it visibly shorter. Nothing else
+//   changed.
 // v2026.12.11.3: THE STOP LINE — VISUAL ONLY, NO ALERT CHANGE (Victor,
 //   2026-12-11, on his NVDA 4H chart: "Current candle wick low is now
 //   the stop here since we reclaim the low of prior candle" and "only
@@ -211,7 +218,7 @@
 //   • Tags carry the price, so the level can be checked at a glance.
 //   • The 4H values are read settled [1] so the lines never repaint mid-candle.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-signals-only · v2026.12.11.3", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-signals-only · v2026.12.11.4", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 extend_h = input.int(4, "Extend lines past the candle close (hours)", minval = 0, maxval = 24, tooltip = "How far the lines reach past the current 4H candle's close, so the tags stay readable.")
 extendLeft_h = input.int(24, "Extend lines to the left (hours)", minval = 0, maxval = 96, tooltip = "Every line starts this many hours BEFORE the prior candle's open, so the levels run back over the earlier price action. 0 = start at the tracked candle, as before.")
@@ -510,10 +517,11 @@ if barstate.islast and not na(pH) and not na(pL) and not na(pC) and not na(tPrio
                     array.push(drawnLb, lb)
                     array.push(drawnTag, tg)
     // STOP line (v2026.12.11.3): black, at the forming candle's live wick
-    // low, from this frame's open to the tag — only while the frame's
-    // reclaim / breakout trigger is live
+    // low, spanning tStart → tEnd like every other line (v.4), its tag
+    // at the same tEnd — only while the frame's reclaim / breakout
+    // trigger is live
     if showStopLine and stopVisOn and not na(fL)
-        array.push(_ln, line.new(tClose, fL, tEnd, fL, xloc = xloc.bar_time, color = color.black, width = 2, style = line.style_solid))
+        array.push(_ln, line.new(tStart, fL, tEnd, fL, xloc = xloc.bar_time, color = color.black, width = 2, style = line.style_solid))
         array.push(_lb, label.new(tEnd, fL, "STOP " + str.tostring(fL, format.mintick), xloc = xloc.bar_time, style = label.style_label_left, color = color.black, textcolor = color.white, size = f_tagsize(tagSize)))
 
 // ── Regular-session OPEN marker ───────────────────────────────────
