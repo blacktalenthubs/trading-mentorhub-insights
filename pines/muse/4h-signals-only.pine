@@ -1,6 +1,12 @@
 //@version=6
-// 4h-signals-only v2026.12.11.1 — version is in the indicator title too: if the chart legend
+// 4h-signals-only v2026.12.11.2 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
+// v2026.12.11.2: TAG SIZE DEFAULT IS NOW SMALL (Victor, 2026-12-11:
+//   "The tags are sort of big and blocking my charts") — the "Tag text
+//   size" input (Inputs tab, Lines group) defaulted to Normal, which
+//   renders huge on his phone charts. Default is Small now; Tiny,
+//   Normal, Large and Huge remain in the same setting. No other change
+//   from v2026.12.11.1.
 // v2026.12.11.1: CRYPTO RUNS THE FULL 4H CYCLE AGAIN (Victor,
 //   2026-12-11: "How can I want crypto during equities sessions. We
 //   should have crypto signals once every 4h if setup" and "Crypto is
@@ -192,7 +198,7 @@
 //   • Tags carry the price, so the level can be checked at a glance.
 //   • The 4H values are read settled [1] so the lines never repaint mid-candle.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-signals-only · v2026.12.11.1", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-signals-only · v2026.12.11.2", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 extend_h = input.int(4, "Extend lines past the candle close (hours)", minval = 0, maxval = 24, tooltip = "How far the lines reach past the current 4H candle's close, so the tags stay readable.")
 extendLeft_h = input.int(24, "Extend lines to the left (hours)", minval = 0, maxval = 96, tooltip = "Every line starts this many hours BEFORE the prior candle's open, so the levels run back over the earlier price action. 0 = start at the tracked candle, as before.")
@@ -240,7 +246,7 @@ widthPWL   = input.int(2, "", minval = 1, maxval = 10, inline = "lpwl", group = 
 c_pwh      = input.color(#C62828, "PWH colour", inline = "cpw", group = gL)
 c_pwl      = input.color(#00897B, "PWL colour", inline = "cpw", group = gL)
 hideWeeklyPct = input.float(20.0, "Hide PWH / PWL farther than % from price", minval = 0.0, step = 1.0, group = gL, tooltip = "A weekly level far from price stretches the chart's scale, so it is not drawn (NVDA's PWH sat 27% away). 0 = always draw.")
-tagSize    = input.string("Normal", "Tag text size", options = ["Tiny", "Small", "Normal", "Large", "Huge"], group = gL, tooltip = "Font size of every line tag. Same size words as the old HUD.")
+tagSize    = input.string("Small", "Tag text size", options = ["Tiny", "Small", "Normal", "Large", "Huge"], group = gL, tooltip = "Font size of every line tag. Same size words as the old HUD.")
 showOpenMark = input.bool(true, "OPEN — arrow at the regular-session open candle", group = gL, tooltip = "One amber OPEN arrow under the first chart bar that contains the 09:30 ET regular open, each session — so the open candle is findable on a 24h chart.")
 showArrows = input.bool(true, "Arrows — a close through a level (1 per line)", group = gL, tooltip = "One triangle on the first candle that closes through a level — under the candle (green up) for a close above, over it (red down) for a close below. Removed when the level rolls to a new value. Hidden lines get no arrow.")
 
