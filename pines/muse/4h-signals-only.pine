@@ -1,6 +1,13 @@
 //@version=6
-// 4h-signals-only v2026.12.11.9 — version is in the indicator title too: if the chart legend
+// 4h-signals-only v2026.12.11.10 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
+// v2026.12.11.10: VIX IS BACK IN THE HUD (Victor, 2026-12-11: "So
+//   we can't get vix? We added vix in one of the pine no issues?").
+//   The fetch is the standard CBOE:VIX on the chart timeframe, as in
+//   v.6 — the live intraday value. Checked first: no other Pine in
+//   the local library fetches VIX, so there was no house pattern to
+//   copy; if the row still shows a dash on his chart, the fallback
+//   to try is TVC:VIX.
 // v2026.12.11.9: VIX REMOVED FROM THE HUD (Victor, 2026-12-11: "Ok
 //   remove vix because it's not loading"). The CBOE:VIX fetch never
 //   populated on his chart, so the row and its request.security call
@@ -260,7 +267,7 @@
 //   • Tags carry the price, so the level can be checked at a glance.
 //   • The 4H values are read settled [1] so the lines never repaint mid-candle.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-signals-only · v2026.12.11.9", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-signals-only · v2026.12.11.10", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 extend_h = input.int(4, "Extend lines past the candle close (hours)", minval = 0, maxval = 24, tooltip = "How far the lines reach past the current 4H candle's close, so the tags stay readable.")
 extendLeft_h = input.int(24, "Extend lines to the left (hours)", minval = 0, maxval = 96, tooltip = "Every line starts this many hours BEFORE the prior candle's open, so the levels run back over the earlier price action. 0 = start at the tracked candle, as before.")
@@ -325,7 +332,7 @@ gA = "Signal alerts (webhook)"
 alertsOn = input.bool(true, "Send new-design alerts (webhook)", group = gA, tooltip = "ON = emit alert() calls from the new-design engine (break / reclaim / reject over the 4H and daily/weekly levels, direction lock, midpoint entries). OFF = the engine still tracks the levels but sends nothing and takes no lock.")
 minStopPct = input.float(0.10, "Min stop distance (%)", minval = 0.0, step = 0.01, group = gA, tooltip = "A signal is SKIPPED when its stop (the forming 4H candle's far extreme) sits closer than this % to entry. Right at a 4H roll the forming candle has barely any range, so its extreme ≈ price → a near-zero stop and absurd R (e.g. a 'stop 0.01% away' card). 0.10% drops those degenerate signals at the source. Set 0 to disable.")
 gH = "HUD"
-showHud = input.bool(true, "Show HUD — candle close countdown · daily RSI · weekly RSI", group = gH)
+showHud = input.bool(true, "Show HUD — candle close countdown · daily RSI · weekly RSI · VIX", group = gH)
 
 c_high  = #FF0000
 c_low   = #43A047
@@ -881,11 +888,12 @@ if step5
             visStopPx := wStop
             visFam4H := array.get(pIdx, winK) <= 1
 
-// ── HUD: candle-close countdown · daily RSI · weekly RSI ─────────
+// ── HUD: candle-close countdown · daily RSI · weekly RSI · VIX ────
 // Plain words, four rows, top-right (Victor, 2026-12-11). The
 // countdown is the CHART candle's remaining time, live off timenow.
 float hudRsiD = request.security(syminfo.tickerid, "D", ta.rsi(close, 14))
 float hudRsiW = request.security(syminfo.tickerid, "W", ta.rsi(close, 14))
+float hudVix  = request.security("CBOE:VIX", timeframe.period, close)
 f_countdown() =>
     int secs = math.max(0, int(math.floor((time_close - timenow) / 1000)))
     int hh = secs / 3600
@@ -894,7 +902,7 @@ f_countdown() =>
     string mms = (mm < 10 ? "0" : "") + str.tostring(mm)
     string sss = (ss < 10 ? "0" : "") + str.tostring(ss)
     (hh > 0 ? str.tostring(hh) + ":" : "") + mms + ":" + sss
-var table hud = table.new(position.top_right, 2, 3, bgcolor = color.new(color.black, 85), border_width = 1)
+var table hud = table.new(position.top_right, 2, 4, bgcolor = color.new(color.black, 85), border_width = 1)
 if barstate.islast
     if showHud
         table.cell(hud, 0, 0, "Candle close", text_color = color.white, text_size = size.small)
@@ -903,5 +911,7 @@ if barstate.islast
         table.cell(hud, 1, 1, na(hudRsiD) ? "—" : str.tostring(hudRsiD, "#.#"), text_color = color.white, text_size = size.small)
         table.cell(hud, 0, 2, "Weekly RSI", text_color = color.white, text_size = size.small)
         table.cell(hud, 1, 2, na(hudRsiW) ? "—" : str.tostring(hudRsiW, "#.#"), text_color = color.white, text_size = size.small)
+        table.cell(hud, 0, 3, "VIX", text_color = color.white, text_size = size.small)
+        table.cell(hud, 1, 3, na(hudVix) ? "—" : str.tostring(hudVix, "#.##"), text_color = color.white, text_size = size.small)
     else
-        table.clear(hud, 0, 0, 1, 2)
+        table.clear(hud, 0, 0, 1, 3)
