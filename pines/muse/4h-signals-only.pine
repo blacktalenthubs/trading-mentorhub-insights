@@ -1,6 +1,10 @@
 //@version=6
-// 4h-signals-only v2026.12.10.7 — version is in the indicator title too: if the chart legend
+// 4h-signals-only v2026.12.10.8 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
+// v2026.12.10.8: WEEKLY DISTANCE GATE (Victor, 2026-12-10: "if price is far away from
+//   weekly level we hide that, example 20% or so — NVDA is 27% away from PWH so stretching
+//   the chart"). PWH / PWL are not drawn when the current price is farther than the
+//   setting (default 20%) from them. 0 in the setting = always draw.
 // v2026.12.10.7: TWO FIXES (Victor, 2026-12-10, on his QQQ chart). (1) OPEN MARKER AGAIN:
 //   the v.6 latch-time key still did not put the arrow on his chart, so the marker now runs
 //   on the chart's OWN clock — 09:30 America/New_York on the bar's own calendar day, no
@@ -77,7 +81,7 @@
 //   • Tags carry the price, so the level can be checked at a glance.
 //   • The 4H values are read settled [1] so the lines never repaint mid-candle.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-signals-only · v2026.12.10.7", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-signals-only · v2026.12.10.8", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 extend_h = input.int(4, "Extend lines past the candle close (hours)", minval = 0, maxval = 24, tooltip = "How far the lines reach past the current 4H candle's close, so the tags stay readable.")
 extendLeft_h = input.int(24, "Extend lines to the left (hours)", minval = 0, maxval = 96, tooltip = "Every line starts this many hours BEFORE the prior candle's open, so the levels run back over the earlier price action. 0 = start at the tracked candle, as before.")
@@ -124,6 +128,7 @@ stylePWL   = input.string("dotted", "", options = ["solid", "dashed", "dotted"],
 widthPWL   = input.int(2, "", minval = 1, maxval = 10, inline = "lpwl", group = gL)
 c_pwh      = input.color(#C62828, "PWH colour", inline = "cpw", group = gL)
 c_pwl      = input.color(#00897B, "PWL colour", inline = "cpw", group = gL)
+hideWeeklyPct = input.float(20.0, "Hide PWH / PWL farther than % from price", minval = 0.0, step = 1.0, group = gL, tooltip = "A weekly level far from price stretches the chart's scale, so it is not drawn (NVDA's PWH sat 27% away). 0 = always draw.")
 tagSize    = input.string("Normal", "Tag text size", options = ["Tiny", "Small", "Normal", "Large", "Huge"], group = gL, tooltip = "Font size of every line tag. Same size words as the old HUD.")
 showOpenMark = input.bool(true, "OPEN — arrow at the regular-session open candle", group = gL, tooltip = "One amber OPEN arrow under the first chart bar that contains the 09:30 ET regular open, each session — so the open candle is findable on a 24h chart.")
 openDays   = input.int(10, "Open markers to keep (days)", minval = 1, maxval = 50, group = gL, tooltip = "How many past sessions keep their OPEN arrow.")
@@ -350,7 +355,10 @@ if barstate.islast and not na(pH) and not na(pL) and not na(pC) and not na(tPrio
     string[] drawnTag = array.new_string()
     for r = 0 to 4
         float rp = array.get(rPr, r)
-        if array.get(rEn, r) and not na(rp)
+        bool rOn = array.get(rEn, r)
+        if (r == 2 or r == 3) and hideWeeklyPct > 0 and not na(rp) and close != 0 and math.abs(rp - close) / close * 100 > hideWeeklyPct
+            rOn := false
+        if rOn and not na(rp)
             bool onFrame = false
             if array.size(grpPriceArr) > 0
                 for k = 0 to array.size(grpPriceArr) - 1
