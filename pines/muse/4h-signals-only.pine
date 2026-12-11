@@ -1,6 +1,21 @@
 //@version=6
-// 4h-signals-only v2026.12.10.13 — version is in the indicator title too: if the chart legend
+// 4h-signals-only v2026.12.10.14 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
+// v2026.12.10.14: RECLAIMS RESTORED (Victor, 2026-12-10 21:11 CT: "why did you
+//   remove reclaims? ... Reclaims of lost 4h levels ... if we remove
+//   reclaims how then do we trade liquidity sweep?"). Rumi's misread: his
+//   design-session "no need for reclaim" was about the SAME-CLOSE double
+//   fire (reclaim + breakup on one close = one signal, the breakup) —
+//   never a ban on reclaim trades, and his "leave reclaim for now" meant
+//   keep them. The engine's two sweep families now send under the reclaim
+//   names: a level that was LOST (closed through) and then closed back
+//   across fires fourh_reclaim (long) / fourh_reject (short), and a bar
+//   that wicks through a level and closes back on the near side — the
+//   sweep that never closed through — fires the same names (stop = the
+//   swept wick, as the desk's own reclaim description reads). Breaks are
+//   unchanged (fourh_breakup / fourh_breakdn); fourh_lost and
+//   fourh_wickreject are retired. Everything else — confirmation,
+//   priority, the direction lock, midpoint, the short list — is v.13's.
 // v2026.12.10.13: PAYLOAD INTERVAL + CRYPTO (Victor, 2026-12-10). (1) The payload
 //   interval now reads "15", the new design's judging timeframe (v.12 still
 //   carried the old engine's "10" — a display label on the desk only).
@@ -136,7 +151,7 @@
 //   • Tags carry the price, so the level can be checked at a glance.
 //   • The 4H values are read settled [1] so the lines never repaint mid-candle.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-signals-only · v2026.12.10.13", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-signals-only · v2026.12.10.14", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 extend_h = input.int(4, "Extend lines past the candle close (hours)", minval = 0, maxval = 24, tooltip = "How far the lines reach past the current 4H candle's close, so the tags stay readable.")
 extendLeft_h = input.int(24, "Extend lines to the left (hours)", minval = 0, maxval = 96, tooltip = "Every line starts this many hours BEFORE the prior candle's open, so the levels run back over the earlier price action. 0 = start at the tracked candle, as before.")
@@ -191,13 +206,13 @@ showArrows = input.bool(true, "Arrows — a close through a level (1 per line)",
 // ── Signal alerts — the NEW DESIGN (Victor, 2026-12-10) ──────────
 // Webhook-ready alerts from the gated engine at the bottom of this
 // script: 15m closes + 5m-hold confirmation over the prior 4H HIGH/LOW
-// and the PDH/PDL/PWH/PWL rails, BREAK / WICK REJECT / LOST families,
+// and the PDH/PDL/PWH/PWL rails, BREAK / RECLAIM / REJECT families,
 // same-bar priority, the direction lock (one live trade per symbol),
 // midpoint retrace entries, shorts only on SPY/QQQ/IWM, RTH only.
 // Bind ONE alert per symbol on this indicator with "Any alert() call"
 // and point the webhook at /tv/webhook.
 gA = "Signal alerts (webhook)"
-alertsOn = input.bool(true, "Send new-design alerts (webhook)", group = gA, tooltip = "ON = emit alert() calls from the new-design engine (break / wick reject / lost over the 4H and daily/weekly levels, direction lock, midpoint entries). OFF = the engine still tracks the levels but sends nothing and takes no lock.")
+alertsOn = input.bool(true, "Send new-design alerts (webhook)", group = gA, tooltip = "ON = emit alert() calls from the new-design engine (break / reclaim / reject over the 4H and daily/weekly levels, direction lock, midpoint entries). OFF = the engine still tracks the levels but sends nothing and takes no lock.")
 minStopPct = input.float(0.10, "Min stop distance (%)", minval = 0.0, step = 0.01, group = gA, tooltip = "A signal is SKIPPED when its stop (the forming 4H candle's far extreme) sits closer than this % to entry. Right at a 4H roll the forming candle has barely any range, so its extreme ≈ price → a near-zero stop and absurd R (e.g. a 'stop 0.01% away' card). 0.10% drops those degenerate signals at the source. Set 0 to disable.")
 
 c_high  = #FF0000
@@ -728,7 +743,7 @@ if step5
             int wDir = array.get(pDir, winK)
             float wEntry = array.get(pEntry, winK)
             float wStop = array.get(pStop, winK)
-            string rule = wFam == 1 ? (wDir == 1 ? "fourh_breakup" : "fourh_breakdn") : wFam == 2 ? "fourh_lost" : "fourh_wickreject"
+            string rule = wFam == 1 ? (wDir == 1 ? "fourh_breakup" : "fourh_breakdn") : (wDir == 1 ? "fourh_reclaim" : "fourh_reject")
             alert(f_sigJSON(rule, wDir == 1 ? "BUY" : "SHORT", wEntry, wStop), alert.freq_once_per_bar)
             lockDir := wDir
             lockKind := 1
