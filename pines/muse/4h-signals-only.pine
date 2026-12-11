@@ -1,6 +1,11 @@
 //@version=6
-// 4h-signals-only v2026.12.10.5 — version is in the indicator title too: if the chart legend
+// 4h-signals-only v2026.12.10.6 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
+// v2026.12.10.6: OPEN MARKER FIX (Victor, 2026-12-10: "still didnt see the arrow on the
+//   regular session candle open 15mins"). The v.4 marker keyed on the DAILY bar's fetched
+//   open time, which does not land on 09:30 ET, so the arrow never fired. The marker now
+//   takes the session open from the ORB latch — the first RTH bar of the day on the ORB
+//   series, whose start time IS 09:30 ET (the same latch that prints ORB MID correctly).
 // v2026.12.10.5: MID CORRECTED (Victor, 2026-12-10: "actually thats not what midpoint is —
 //   in ORB, when a stock moves 15 mins and sometimes too wide, the midpoint is used; we can
 //   use 30 mins ORB and the midpoint is what we want, not 4h"). The v2026.12.10.3 frame MID
@@ -65,7 +70,7 @@
 //   • Tags carry the price, so the level can be checked at a glance.
 //   • The 4H values are read settled [1] so the lines never repaint mid-candle.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-signals-only · v2026.12.10.5", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-signals-only · v2026.12.10.6", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 extend_h = input.int(4, "Extend lines past the candle close (hours)", minval = 0, maxval = 24, tooltip = "How far the lines reach past the current 4H candle's close, so the tags stay readable.")
 extendLeft_h = input.int(24, "Extend lines to the left (hours)", minval = 0, maxval = 96, tooltip = "Every line starts this many hours BEFORE the prior candle's open, so the levels run back over the earlier price action. 0 = start at the tracked candle, as before.")
@@ -190,7 +195,7 @@ extTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.extended)
 //   • once closed: today's just-closed RTH day, held through the overnight + pre-market, then
 //                  seamlessly becomes "prior" when the next RTH day opens.
 [pdH1, pdL1]             = request.security(rthTkr, "D", [high[1], low[1]],       lookahead = barmerge.lookahead_on)
-[pdH0, pdL0, rthCloseT, rthOpenT] = request.security(rthTkr, "D", [high, low, time_close, time], lookahead = barmerge.lookahead_on)
+[pdH0, pdL0, rthCloseT]  = request.security(rthTkr, "D", [high, low, time_close], lookahead = barmerge.lookahead_on)
 rthClosed = not na(rthCloseT) and time >= rthCloseT
 pdh = rthClosed ? pdH0 : pdH1
 pdl = rthClosed ? pdL0 : pdL1
@@ -206,11 +211,13 @@ pwl = request.security(extTkr, "W", low[1],  lookahead = barmerge.lookahead_on)
 f_orbRange() =>
     var float _h = na
     var float _l = na
+    var int _t = na
     if ta.change(dayofmonth(time)) != 0
         _h := high
         _l := low
-    [_h, _l]
-[orbH, orbL] = request.security(rthTkr, orbMins, f_orbRange())
+        _t := time
+    [_h, _l, _t]
+[orbH, orbL, orbOpenT] = request.security(rthTkr, orbMins, f_orbRange())
 orbMid = not na(orbH) and not na(orbL) ? (orbH + orbL) / 2.0 : na
 
 // " + PDH + PWL" style suffix for a price sitting within 0.1% of a
@@ -372,12 +379,15 @@ if barstate.islast and not na(pH) and not na(pL) and not na(pC) and not na(tPrio
 // The first chart bar that CONTAINS the session's open (bar start <=
 // 09:30 ET < bar close) gets the arrow — on a 15m chart that is the
 // 09:30 bar itself, on a 4H chart the 08:00 ET candle that holds it.
+// The open time comes from the ORB latch (orbOpenT — the first RTH
+// bar's own start, exactly 09:30 ET), NOT from the daily bar, whose
+// fetched open time does not land on the session start.
 // One marker per session (markedOpen remembers the session already
 // marked); the oldest is dropped past the keep-days setting.
 var label[] _op = array.new_label()
 var int markedOpen = na
-if showOpenMark and not na(rthOpenT) and time <= rthOpenT and time_close > rthOpenT and markedOpen != rthOpenT
-    markedOpen := rthOpenT
+if showOpenMark and not na(orbOpenT) and time <= orbOpenT and time_close > orbOpenT and markedOpen != orbOpenT
+    markedOpen := orbOpenT
     array.push(_op, label.new(bar_index, low, "OPEN", style = label.style_label_up, color = c_open, textcolor = f_txtcol(c_open), size = size.small))
     if array.size(_op) > openDays
         label.delete(array.shift(_op))
