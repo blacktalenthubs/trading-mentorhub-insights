@@ -1,6 +1,13 @@
 //@version=6
-// 4h-signals-only v2026.12.10.6 — version is in the indicator title too: if the chart legend
+// 4h-signals-only v2026.12.10.7 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
+// v2026.12.10.7: TWO FIXES (Victor, 2026-12-10, on his QQQ chart). (1) OPEN MARKER AGAIN:
+//   the v.6 latch-time key still did not put the arrow on his chart, so the marker now runs
+//   on the chart's OWN clock — 09:30 America/New_York on the bar's own calendar day, no
+//   fetched times at all — and the label takes the common tag size. (2) CONFLUENT RAILS
+//   MERGE: PDH / PDL / PWH / PWL / ORB MID are now drawn from one list; a rail landing
+//   within the confluence tolerance of an already-drawn rail folds into it — ONE line,
+//   tag gaining " + NAME" ("PWL 652.20 + ORB MID") — never two lines stacked on each other.
 // v2026.12.10.6: OPEN MARKER FIX (Victor, 2026-12-10: "still didnt see the arrow on the
 //   regular session candle open 15mins"). The v.4 marker keyed on the DAILY bar's fetched
 //   open time, which does not land on 09:30 ET, so the arrow never fired. The marker now
@@ -70,7 +77,7 @@
 //   • Tags carry the price, so the level can be checked at a glance.
 //   • The 4H values are read settled [1] so the lines never repaint mid-candle.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-signals-only · v2026.12.10.6", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-signals-only · v2026.12.10.7", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 extend_h = input.int(4, "Extend lines past the candle close (hours)", minval = 0, maxval = 24, tooltip = "How far the lines reach past the current 4H candle's close, so the tags stay readable.")
 extendLeft_h = input.int(24, "Extend lines to the left (hours)", minval = 0, maxval = 96, tooltip = "Every line starts this many hours BEFORE the prior candle's open, so the levels run back over the earlier price action. 0 = start at the tracked candle, as before.")
@@ -211,13 +218,11 @@ pwl = request.security(extTkr, "W", low[1],  lookahead = barmerge.lookahead_on)
 f_orbRange() =>
     var float _h = na
     var float _l = na
-    var int _t = na
     if ta.change(dayofmonth(time)) != 0
         _h := high
         _l := low
-        _t := time
-    [_h, _l, _t]
-[orbH, orbL, orbOpenT] = request.security(rthTkr, orbMins, f_orbRange())
+    [_h, _l]
+[orbH, orbL] = request.security(rthTkr, orbMins, f_orbRange())
 orbMid = not na(orbH) and not na(orbL) ? (orbH + orbL) / 2.0 : na
 
 // " + PDH + PWL" style suffix for a price sitting within 0.1% of a
@@ -233,6 +238,8 @@ f_conf(float price) =>
             s += " + PWH"
         if not na(pwl) and math.abs(price - pwl) / price * 100 <= confPct
             s += " + PWL"
+        if not na(orbMid) and math.abs(price - orbMid) / price * 100 <= confPct
+            s += " + ORB MID"
     s
 
 // % distance of a level from the current price, for the rail tags
@@ -326,69 +333,66 @@ if barstate.islast and not na(pH) and not na(pL) and not na(pC) and not na(tPrio
     // segment from tStart through tEnd). A rail is SKIPPED when a
     // frame line already sits on it (within confPct) — it's already tagged
     // " + PDH" / " + PWL" there, so no stacked lines.
-    if showPDH and not na(pdh)
-        bool drawPDH = true
-        if array.size(grpPriceArr) > 0
-            for k = 0 to array.size(grpPriceArr) - 1
-                if math.abs(pdh - array.get(grpPriceArr, k)) / array.get(grpPriceArr, k) * 100 <= confPct
-                    drawPDH := false
-        if drawPDH
-            array.push(_ln, line.new(tStart, pdh, tEnd, pdh, xloc = xloc.bar_time, color = c_pdh, width = widthPDH, style = f_lstyle(stylePDH)))
-            array.push(_lb, label.new(tEnd, pdh, "PDH " + str.tostring(pdh, format.mintick) + f_proxTag(pdh), xloc = xloc.bar_time, style = label.style_label_left, color = c_pdh, textcolor = f_txtcol(c_pdh), size = f_tagsize(tagSize)))
-    if showPDL and not na(pdl)
-        bool drawPDL = true
-        if array.size(grpPriceArr) > 0
-            for k = 0 to array.size(grpPriceArr) - 1
-                if math.abs(pdl - array.get(grpPriceArr, k)) / array.get(grpPriceArr, k) * 100 <= confPct
-                    drawPDL := false
-        if drawPDL
-            array.push(_ln, line.new(tStart, pdl, tEnd, pdl, xloc = xloc.bar_time, color = c_pdl, width = widthPDL, style = f_lstyle(stylePDL)))
-            array.push(_lb, label.new(tEnd, pdl, "PDL " + str.tostring(pdl, format.mintick) + f_proxTag(pdl), xloc = xloc.bar_time, style = label.style_label_left, color = c_pdl, textcolor = f_txtcol(c_pdl), size = f_tagsize(tagSize)))
-    if showPWH and not na(pwh)
-        bool drawPWH = true
-        if array.size(grpPriceArr) > 0
-            for k = 0 to array.size(grpPriceArr) - 1
-                if math.abs(pwh - array.get(grpPriceArr, k)) / array.get(grpPriceArr, k) * 100 <= confPct
-                    drawPWH := false
-        if drawPWH
-            array.push(_ln, line.new(tStart, pwh, tEnd, pwh, xloc = xloc.bar_time, color = c_pwh, width = widthPWH, style = f_lstyle(stylePWH)))
-            array.push(_lb, label.new(tEnd, pwh, "PWH " + str.tostring(pwh, format.mintick) + f_proxTag(pwh), xloc = xloc.bar_time, style = label.style_label_left, color = c_pwh, textcolor = f_txtcol(c_pwh), size = f_tagsize(tagSize)))
-    if showPWL and not na(pwl)
-        bool drawPWL = true
-        if array.size(grpPriceArr) > 0
-            for k = 0 to array.size(grpPriceArr) - 1
-                if math.abs(pwl - array.get(grpPriceArr, k)) / array.get(grpPriceArr, k) * 100 <= confPct
-                    drawPWL := false
-        if drawPWL
-            array.push(_ln, line.new(tStart, pwl, tEnd, pwl, xloc = xloc.bar_time, color = c_pwl, width = widthPWL, style = f_lstyle(stylePWL)))
-            array.push(_lb, label.new(tEnd, pwl, "PWL " + str.tostring(pwl, format.mintick) + f_proxTag(pwl), xloc = xloc.bar_time, style = label.style_label_left, color = c_pwl, textcolor = f_txtcol(c_pwl), size = f_tagsize(tagSize)))
-    // ORB MID rail — the midpoint of the session's opening-range candle,
-    // drawn the SAME way as the other rails and skipped when a frame line
-    // already sits on it.
-    if showOrbMid and not na(orbMid)
-        bool drawOrb = true
-        if array.size(grpPriceArr) > 0
-            for k = 0 to array.size(grpPriceArr) - 1
-                if math.abs(orbMid - array.get(grpPriceArr, k)) / array.get(grpPriceArr, k) * 100 <= confPct
-                    drawOrb := false
-        if drawOrb
-            array.push(_ln, line.new(tStart, orbMid, tEnd, orbMid, xloc = xloc.bar_time, color = c_orbmid, width = widthOrbMid, style = f_lstyle(styleOrbMid)))
-            array.push(_lb, label.new(tEnd, orbMid, "ORB MID " + str.tostring(orbMid, format.mintick) + f_proxTag(orbMid), xloc = xloc.bar_time, style = label.style_label_left, color = c_orbmid, textcolor = f_txtcol(c_orbmid), size = f_tagsize(tagSize)))
+    // PDH / PDL / PWH / PWL / ORB MID rails — drawn from ONE list, in that
+    // order, the SAME way as the frame lines (a segment from tStart through
+    // tEnd). A rail is SKIPPED when a frame line already sits on it (within
+    // confPct) — the frame tag names it via f_conf. A rail landing on an
+    // ALREADY-DRAWN rail MERGES into it: one line, the tag gains " + NAME"
+    // — never two lines stacked on top of each other.
+    string[] rNm = array.from("PDH", "PDL", "PWH", "PWL", "ORB MID")
+    float[]  rPr = array.from(pdh, pdl, pwh, pwl, orbMid)
+    color[]  rCl = array.from(c_pdh, c_pdl, c_pwh, c_pwl, c_orbmid)
+    int[]    rWd = array.from(widthPDH, widthPDL, widthPWH, widthPWL, widthOrbMid)
+    bool[]   rEn = array.from(showPDH, showPDL, showPWH, showPWL, showOrbMid)
+    string[] rSy = array.from(stylePDH, stylePDL, stylePWH, stylePWL, styleOrbMid)
+    float[]  drawnPr = array.new_float()
+    label[]  drawnLb = array.new_label()
+    string[] drawnTag = array.new_string()
+    for r = 0 to 4
+        float rp = array.get(rPr, r)
+        if array.get(rEn, r) and not na(rp)
+            bool onFrame = false
+            if array.size(grpPriceArr) > 0
+                for k = 0 to array.size(grpPriceArr) - 1
+                    if math.abs(rp - array.get(grpPriceArr, k)) / array.get(grpPriceArr, k) * 100 <= confPct
+                        onFrame := true
+            if not onFrame
+                int host = -1
+                if array.size(drawnPr) > 0
+                    for k = 0 to array.size(drawnPr) - 1
+                        if math.abs(rp - array.get(drawnPr, k)) / array.get(drawnPr, k) * 100 <= confPct
+                            host := k
+                if host >= 0
+                    string cur = array.get(drawnTag, host)
+                    string nt = str.contains(cur, " (") ? str.replace(cur, " (", " + " + array.get(rNm, r) + " (") : cur + " + " + array.get(rNm, r)
+                    array.set(drawnTag, host, nt)
+                    label.set_text(array.get(drawnLb, host), nt)
+                else
+                    string tg = array.get(rNm, r) + " " + str.tostring(rp, format.mintick) + f_proxTag(rp)
+                    array.push(_ln, line.new(tStart, rp, tEnd, rp, xloc = xloc.bar_time, color = array.get(rCl, r), width = array.get(rWd, r), style = f_lstyle(array.get(rSy, r))))
+                    label lb = label.new(tEnd, rp, tg, xloc = xloc.bar_time, style = label.style_label_left, color = array.get(rCl, r), textcolor = f_txtcol(array.get(rCl, r)), size = f_tagsize(tagSize))
+                    array.push(_lb, lb)
+                    array.push(drawnPr, rp)
+                    array.push(drawnLb, lb)
+                    array.push(drawnTag, tg)
 
 // ── Regular-session OPEN marker ───────────────────────────────────
 // The first chart bar that CONTAINS the session's open (bar start <=
 // 09:30 ET < bar close) gets the arrow — on a 15m chart that is the
 // 09:30 bar itself, on a 4H chart the 08:00 ET candle that holds it.
-// The open time comes from the ORB latch (orbOpenT — the first RTH
-// bar's own start, exactly 09:30 ET), NOT from the daily bar, whose
-// fetched open time does not land on the session start.
+// The open moment is computed on the chart's OWN clock — 09:30
+// America/New_York on the bar's own calendar day. No fetched times:
+// both earlier keys (the daily bar's open time, then the ORB latch's
+// start) failed to put the arrow on the chart; this one is arithmetic
+// on the bar itself and cannot drift.
 // One marker per session (markedOpen remembers the session already
 // marked); the oldest is dropped past the keep-days setting.
 var label[] _op = array.new_label()
 var int markedOpen = na
-if showOpenMark and not na(orbOpenT) and time <= orbOpenT and time_close > orbOpenT and markedOpen != orbOpenT
-    markedOpen := orbOpenT
-    array.push(_op, label.new(bar_index, low, "OPEN", style = label.style_label_up, color = c_open, textcolor = f_txtcol(c_open), size = size.small))
+int tOpen = timestamp("America/New_York", year(time, "America/New_York"), month(time, "America/New_York"), dayofmonth(time, "America/New_York"), 9, 30)
+if showOpenMark and time <= tOpen and time_close > tOpen and markedOpen != tOpen
+    markedOpen := tOpen
+    array.push(_op, label.new(bar_index, low, "OPEN", style = label.style_label_up, color = c_open, textcolor = f_txtcol(c_open), size = f_tagsize(tagSize)))
     if array.size(_op) > openDays
         label.delete(array.shift(_op))
 
