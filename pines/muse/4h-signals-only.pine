@@ -1,6 +1,14 @@
 //@version=6
-// 4h-signals-only v2026.12.10.2 — version is in the indicator title too: if the chart legend
+// 4h-signals-only v2026.12.10.3 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
+// v2026.12.10.3: MID LINE ADDED (Victor, 2026-12-10: "add that midpoint to the pine let me
+//   eyeball it on charts"). The tracked candle gains a fourth member — MID, the midpoint of
+//   the prior 4H candle ((HIGH + LOW) / 2), drawn dashed by default. It joins the frame
+//   group like HIGH / LOW / CLOSE: same segment span, same merge (a narrow candle merges
+//   MID into its neighbours), same confluence tags. DISPLAY ONLY — the alerts still judge
+//   HIGH / LOW only. This is the retrace level from the midpoint work: a break that runs
+//   too far too fast is only worth entering when price comes back to the middle of the
+//   candle and holds it.
 // v2026.12.10.2: TWO DISPLAY TUNES (Victor, 2026-12-10). (1) The frame merge gets its OWN
 //   tolerance — "Merge HIGH/LOW/CLOSE within %", default 0.25% (v2026.12.10.1 merged at the
 //   shared 0.1% confluence tolerance, so a CLOSE a few ticks off the LOW still drew its own
@@ -44,7 +52,7 @@
 //   • Tags carry the price, so the level can be checked at a glance.
 //   • The 4H values are read settled [1] so the lines never repaint mid-candle.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-signals-only · v2026.12.10.2", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-signals-only · v2026.12.10.3", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 extend_h = input.int(4, "Extend lines past the candle close (hours)", minval = 0, maxval = 24, tooltip = "How far the lines reach past the current 4H candle's close, so the tags stay readable.")
 extendLeft_h = input.int(24, "Extend lines to the left (hours)", minval = 0, maxval = 96, tooltip = "Every line starts this many hours BEFORE the prior candle's open, so the levels run back over the earlier price action. 0 = start at the tracked candle, as before.")
@@ -66,6 +74,9 @@ widthLow   = input.int(2, "", minval = 1, maxval = 10, inline = "ll", group = gL
 showClose  = input.bool(true,  "CLOSE", inline = "lc", group = gL)
 styleClose = input.string("solid",  "", options = ["solid", "dashed", "dotted"], inline = "lc", group = gL)
 widthClose = input.int(1, "", minval = 1, maxval = 10, inline = "lc", group = gL)
+showMid    = input.bool(true,  "MID — midpoint of the 4H candle", inline = "lm", group = gL, tooltip = "The middle of the tracked candle, (HIGH + LOW) / 2 — the retrace level. Display only, never a signal.")
+styleMid   = input.string("dashed", "", options = ["solid", "dashed", "dotted"], inline = "lm", group = gL)
+widthMid   = input.int(1, "", minval = 1, maxval = 10, inline = "lm", group = gL)
 // PDH / PDL — prior-day REGULAR-SESSION rails, kept alive on a 24h chart; roll at the RTH close.
 // Drawn the SAME way as the 4H frame lines: a segment from the frame open through tEnd.
 showPDH    = input.bool(true,  "PDH — prior-day RTH high", inline = "lpdh", group = gL, tooltip = "Prior-day REGULAR-SESSION high, kept drawn on a 24h / extended chart. Rolls the moment the regular session closes, not at the next open.")
@@ -103,6 +114,7 @@ minStopPct = input.float(0.10, "Min stop distance (%)", minval = 0.0, step = 0.0
 c_high  = #FF0000
 c_low   = #43A047
 c_close = #424242
+c_mid   = #78909C
 confPct = 0.1  // confluence tolerance %: the " + PDH" tags and the rail skip check (the frame merge has its own mergePct input)
 f_txtcol(color c) => (color.r(c) * 0.299 + color.g(c) * 0.587 + color.b(c) * 0.114) > 150 ? color.black : color.white
 f_lstyle(string s) => s == "dashed" ? line.style_dashed : s == "dotted" ? line.style_dotted : line.style_solid
@@ -212,15 +224,16 @@ if barstate.islast and not na(pH) and not na(pL) and not na(pC) and not na(tPrio
     // name it carries, in HIGH, LOW, CLOSE order. The merged line sits at
     // its highest-priority member (HIGH first, CLOSE last) and takes its
     // colour / width. Lines are drawn only when needed — no stacked duplicates.
-    string[] nm = array.from("HIGH", "LOW", "CLOSE")
-    float[]  pr = array.from(pH, pL, pC)
-    color[]  cl = array.from(c_high, c_low, c_close)
-    int[]    wd = array.from(widthHigh, widthLow, widthClose)
-    bool[]   en = array.from(showHigh, showLow, showClose)
-    string[] sy = array.from(styleHigh, styleLow, styleClose)
-    int[]    ix = array.from(0, 1, 2)
-    for i = 0 to 1
-        for j = 0 to 1 - i
+    float pMid = (pH + pL) / 2.0
+    string[] nm = array.from("HIGH", "LOW", "CLOSE", "MID")
+    float[]  pr = array.from(pH, pL, pC, pMid)
+    color[]  cl = array.from(c_high, c_low, c_close, c_mid)
+    int[]    wd = array.from(widthHigh, widthLow, widthClose, widthMid)
+    bool[]   en = array.from(showHigh, showLow, showClose, showMid)
+    string[] sy = array.from(styleHigh, styleLow, styleClose, styleMid)
+    int[]    ix = array.from(0, 1, 2, 3)
+    for i = 0 to 2
+        for j = 0 to 2 - i
             if array.get(pr, array.get(ix, j)) > array.get(pr, array.get(ix, j + 1))
                 int tmp = array.get(ix, j)
                 array.set(ix, j, array.get(ix, j + 1))
@@ -229,13 +242,13 @@ if barstate.islast and not na(pH) and not na(pL) and not na(pC) and not na(tPrio
     // prices of the drawn frame groups, remembered so a rail landing on one
     // is skipped (the frame tag already names it via confluence)
     float[] grpPriceArr = array.new_float()
-    while g < 3
+    while g < 4
         int firstIx = array.get(ix, g)
         float gPrice = array.get(pr, firstIx)
         int[] members = array.new_int()
         array.push(members, firstIx)
         int h = g + 1
-        while h < 3 and math.abs(array.get(pr, array.get(ix, h)) - gPrice) / gPrice * 100 <= mergePct
+        while h < 4 and math.abs(array.get(pr, array.get(ix, h)) - gPrice) / gPrice * 100 <= mergePct
             array.push(members, array.get(ix, h))
             h += 1
         // visible members only — a merged line answers to the
@@ -257,7 +270,7 @@ if barstate.islast and not na(pH) and not na(pL) and not na(pC) and not na(tPrio
                 if mi == 1
                     hasL := true
             string tag = ""
-            for p = 0 to 2
+            for p = 0 to 3
                 bool inp = false
                 for m = 0 to array.size(emembers) - 1
                     if array.get(emembers, m) == p
