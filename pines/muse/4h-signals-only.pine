@@ -1,6 +1,14 @@
 //@version=6
-// 4h-signals-only v2026.12.11.7 — version is in the indicator title too: if the chart legend
+// 4h-signals-only v2026.12.11.8 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
+// v2026.12.11.8: LOAD SPEED — the HUD's VIX fetch moved from the
+//   chart timeframe to the DAILY timeframe (Victor, 2026-12-11:
+//   "Why is now taking time to load"). The v.6 HUD added three
+//   request.security calls; the VIX one pulled the full intraday
+//   history of a second symbol, the heavy piece. The daily fetch
+//   returns far fewer bars and its forming close IS the live VIX
+//   during the session, so the HUD value is unchanged. The daily /
+//   weekly RSI fetches are the chart's own symbol and stay.
 // v2026.12.11.7: COMPILE FIX — table.clear() in Pine takes a cell
 //   range (start_column, start_row, end_column, end_row); the v.6
 //   zero-argument call failed with CE10165 on Victor's chart. The
@@ -247,7 +255,7 @@
 //   • Tags carry the price, so the level can be checked at a glance.
 //   • The 4H values are read settled [1] so the lines never repaint mid-candle.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-signals-only · v2026.12.11.7", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-signals-only · v2026.12.11.8", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 extend_h = input.int(4, "Extend lines past the candle close (hours)", minval = 0, maxval = 24, tooltip = "How far the lines reach past the current 4H candle's close, so the tags stay readable.")
 extendLeft_h = input.int(24, "Extend lines to the left (hours)", minval = 0, maxval = 96, tooltip = "Every line starts this many hours BEFORE the prior candle's open, so the levels run back over the earlier price action. 0 = start at the tracked candle, as before.")
@@ -873,7 +881,7 @@ if step5
 // countdown is the CHART candle's remaining time, live off timenow.
 float hudRsiD = request.security(syminfo.tickerid, "D", ta.rsi(close, 14))
 float hudRsiW = request.security(syminfo.tickerid, "W", ta.rsi(close, 14))
-float hudVix  = request.security("CBOE:VIX", timeframe.period, close)
+float hudVix  = request.security("CBOE:VIX", "D", close)
 f_countdown() =>
     int secs = math.max(0, int(math.floor((time_close - timenow) / 1000)))
     int hh = secs / 3600
