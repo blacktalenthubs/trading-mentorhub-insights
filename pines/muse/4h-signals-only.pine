@@ -1,6 +1,9 @@
 //@version=6
-// 4h-signals-only v2026.12.10.9 — version is in the indicator title too: if the chart legend
+// 4h-signals-only v2026.12.10.10 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
+// v2026.12.10.10: COMPILE FIX (CE10173 on Victor's chart): array.from(na, na, …) infers
+//   array<int>, not array<float> — the cross-arrow state arrays now use the typed
+//   constructors array.new_float(8, na) / array.new_bool(8, false).
 // v2026.12.10.9: THE ARROW, FOUND AND FIXED + CROSS ARROWS (Victor, 2026-12-10).
 //   (1) OPEN MARKER ROOT CAUSE (bisected live on Victor's chart with a minimal test
 //   script): the time math was ALWAYS right — at the 09:30 candle the computed open
@@ -94,7 +97,7 @@
 //   • Tags carry the price, so the level can be checked at a glance.
 //   • The 4H values are read settled [1] so the lines never repaint mid-candle.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-signals-only · v2026.12.10.9", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-signals-only · v2026.12.10.10", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 extend_h = input.int(4, "Extend lines past the candle close (hours)", minval = 0, maxval = 24, tooltip = "How far the lines reach past the current 4H candle's close, so the tags stay readable.")
 extendLeft_h = input.int(24, "Extend lines to the left (hours)", minval = 0, maxval = 96, tooltip = "Every line starts this many hours BEFORE the prior candle's open, so the levels run back over the earlier price action. 0 = start at the tracked candle, as before.")
@@ -427,8 +430,8 @@ if showOpenMark and time <= tOpen and time_close > tOpen and (na(markedOpen) or 
 // deleted when the level rolls to a new value, and no second arrow is
 // drawn for the same value. Hidden lines (toggles, the weekly
 // distance gate) get no arrow.
-var float[] xLv   = array.from(na, na, na, na, na, na, na, na)
-var bool[]  xDone = array.from(false, false, false, false, false, false, false, false)
+var float[] xLv   = array.new_float(8, na)
+var bool[]  xDone = array.new_bool(8, false)
 var label[] xLb   = array.new_label()
 if barstate.isfirst
     for i = 0 to 7
