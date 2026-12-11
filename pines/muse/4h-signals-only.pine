@@ -1,6 +1,16 @@
 //@version=6
-// 4h-signals-only v2026.12.10.17 — version is in the indicator title too: if the chart legend
+// 4h-signals-only v2026.12.11.1 — version is in the indicator title too: if the chart legend
 // does not show this exact version, the chart is running an older copy.
+// v2026.12.11.1: CRYPTO RUNS THE FULL 4H CYCLE AGAIN (Victor,
+//   2026-12-11: "How can I want crypto during equities sessions. We
+//   should have crypto signals once every 4h if setup" and "Crypto is
+//   what we use to perfect the systems"). The v.16 window now applies
+//   to STOCKS ONLY (08:00–15:00 CT). On BTC / ETH charts the gates
+//   stay open 24/7: the 4H levels roll every 4 hours around the clock
+//   and a setup in any 4H candle can fire, judged exactly as before
+//   (15m closes + 5m-hold confirmation, same families, same direction
+//   lock — one live trade per symbol until it stops out; a stopped
+//   trade may be followed by a new setup in the same 4H candle).
 // v2026.12.10.17: RUNTIME FIX — Victor's paste of v.16 errored on his
 //   chart: "array.get() index 1 out of bounds, array size 1" at the
 //   sameDir scan. Cause: Pine for-loops count DOWN when from > to, so
@@ -182,7 +192,7 @@
 //   • Tags carry the price, so the level can be checked at a glance.
 //   • The 4H values are read settled [1] so the lines never repaint mid-candle.
 // ─────────────────────────────────────────────────────────────────────────────
-indicator("4h-signals-only · v2026.12.10.17", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("4h-signals-only · v2026.12.11.1", shorttitle = "4h-signals-only", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 extend_h = input.int(4, "Extend lines past the candle close (hours)", minval = 0, maxval = 24, tooltip = "How far the lines reach past the current 4H candle's close, so the tags stay readable.")
 extendLeft_h = input.int(24, "Extend lines to the left (hours)", minval = 0, maxval = 96, tooltip = "Every line starts this many hours BEFORE the prior candle's open, so the levels run back over the earlier price action. 0 = start at the tracked candle, as before.")
@@ -564,10 +574,11 @@ if showArrows
 // the next session. SHORTS ONLY ON SPY / QQQ / IWM: short candidates
 // on any other symbol never enter the pool. RTH only: machines step
 // around the clock (warm-up), but candidates arm, confirm, trigger
-// and stop only inside the signal window — 08:00–15:00 CT
-// (09:00–16:00 ET, judged on the chart's own clock), every symbol,
-// crypto included: no 24h signals (Victor, 2026-12-10). BTC / ETH
-// shorts are allowed inside the window. Machines reset at 04:00 ET
+// and stop only inside the signal window — for STOCKS 08:00–15:00 CT
+// (09:00–16:00 ET, judged on the chart's own clock; Victor, 2026-12-10:
+// no 24h stock signals). BTC / ETH run 24/7 on the 4H cycle — crypto
+// is the always-on test bed for this system (Victor, 2026-12-11) —
+// and BTC / ETH shorts are allowed. Machines reset at 04:00 ET
 // daily; the 4H
 // machines also reset at every frame roll, and the first 15m bar
 // judged against a new frame cannot arm a 4H candidate.
@@ -604,8 +615,8 @@ bool shortOK = isIndexSym or (isCrypto and (str.startswith(syminfo.ticker, "BTC"
 int etH = hour(time, "America/New_York")
 int etM = minute(time, "America/New_York")
 int etD = year(time, "America/New_York") * 10000 + month(time, "America/New_York") * 100 + dayofmonth(time, "America/New_York")
-bool inRTH = (etH >= 9 and etH < 16) or (etH == 16 and etM == 0)
-bool confGate = etH >= 9 and etH < 16
+bool inRTH = isCrypto or (etH >= 9 and etH < 16) or (etH == 16 and etM == 0)
+bool confGate = isCrypto or (etH >= 9 and etH < 16)
 
 // ── 15m step: midpoint exits/entries, then the level machines ─────
 bool step15 = not na(c15) and not na(pH) and not na(pL) and (na(lastC15) or c15 != lastC15 or h15 != lastH15 or l15 != lastL15)
