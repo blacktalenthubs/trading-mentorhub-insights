@@ -19,7 +19,7 @@ columns = input.int(35, "Columns (price rows)", minval = 5, maxval = 200, group 
 vaPct   = input.float(70, "Value Area %", minval = 1, maxval = 100, group = gS)
 hvnPct  = input.float(55, "HVN ≥ % of the peak row", minval = 10, maxval = 100, group = gS, tooltip = "A local peak is a shelf only if it's at least this % of the biggest (POC) row.")
 lvnPct  = input.float(25, "LVN ≤ % of the peak row", minval = 1,  maxval = 90,  group = gS, tooltip = "A local valley is a fast/thin zone only if it's at or below this % of the biggest row.")
-lineLen = input.int(120, "Line length (bars left of price)", minval = 10, maxval = 5000, group = gS, tooltip = "Every level line runs this many bars to the LEFT of price; all the same length, tag at the right end.")
+lineLen = input.int(45, "Line length (bars left of price)", minval = 10, maxval = 5000, group = gS, tooltip = "Every level line runs this many bars to the LEFT of price; all the same length, tag at the right end. Shorter = easier to read on a phone.")
 rightPad = input.int(8, "Right padding (bars past price)", minval = 0, maxval = 60, group = gS)
 tagSize = input.string("small", "Tag text size", options = ["tiny", "small", "normal", "large"], group = gS)
 showTags = input.bool(true, "Show price tags", group = gS)
@@ -36,6 +36,12 @@ proxPctAbove = input.float(3.0, "% band ABOVE price (0 = all)", minval = 0, maxv
 proxBelow = input.int(3, "# nodes BELOW price", minval = 0, maxval = 30, group = gPx, tooltip = "Count mode: how many of the nearest nodes below current price to keep (per set). 0 = hide all below.")
 proxAbove = input.int(3, "# nodes ABOVE price (0 = all)", minval = 0, maxval = 30, group = gPx, tooltip = "Count mode: how many of the nearest nodes above current price to keep (per set). 0 = keep every node above.")
 
+// ── Confluence merge (collapse overlapping levels into one line) ─────────────
+gC = "Confluence merge (de-clutter overlapping levels)"
+confMerge = input.bool(true, "Merge levels that sit within % of each other", group = gC, tooltip = "ON = when a VP node (POC/VAH/VAL/HVN/LVN), an SMA and/or a session level land within the % band below, collapse them into ONE line tagged with all their names (e.g. 'W-POC + D-VAH + SMA 50'). Neater chart; the merged line is drawn one step thicker in the merge color so a confluence wall stands out.")
+confPct   = input.float(0.5, "Merge band (%)", minval = 0.0, step = 0.05, group = gC, tooltip = "Two levels within this % of each other are treated as the SAME wall and merged. 0.5% ≈ $1.75 on a $350 stock — tuned so levels that visually overlap on a daily zoom (e.g. W-VAH 344.91 + PWH 346.06 = 0.33% apart) collapse into one line, while genuinely distinct levels stay separate. Lower it for stricter merging, 0 = merge only exact ties.")
+confCol   = input.color(#455A64, "Merged-line color", group = gC, tooltip = "Color for a line that represents 2+ merged levels, so a confluence wall reads differently from a single-source level.")
+
 // ── Weekly profile (big-picture structure) ───────────────────────────────────
 gW = "Weekly profile (bold / solid · W- tags)"
 showW   = input.bool(true, "Show weekly", group = gW)
@@ -45,12 +51,12 @@ wVa     = input.bool(true, "VAH/VAL", inline = "w1", group = gW)
 wHvn    = input.bool(true, "HVN",     inline = "w1", group = gW)
 wLvn    = input.bool(true, "LVN",     inline = "w1", group = gW)
 wPocCol = input.color(#D32F2F, "POC", inline = "w2", group = gW)
-wVaCol  = input.color(#F57C00, "VA",  inline = "w2", group = gW)
-wHvnCol = input.color(#00897B, "HVN", inline = "w2", group = gW)
-wLvnCol = input.color(#C62828, "LVN", inline = "w2", group = gW)
+wVaCol  = input.color(#D32F2F, "VA",  inline = "w2", group = gW)
+wHvnCol = input.color(#D32F2F, "HVN", inline = "w2", group = gW)
+wLvnCol = input.color(#D32F2F, "LVN", inline = "w2", group = gW)
 wWidth  = input.int(3, "Weekly line width", inline = "ws", minval = 1, maxval = 6, group = gW)
 wStyle  = input.string("solid", "style", options = ["solid", "dashed", "dotted"], inline = "ws", group = gW)
-wExtendR = input.int(16, "Weekly extra right extension (bars)", minval = 0, maxval = 200, group = gW, tooltip = "The weekly lines run this many bars FURTHER RIGHT than the daily lines, so the W- tag sits to the right of the D- tag when a weekly and daily level overlap — both stay readable. 0 = same right edge as daily.")
+wExtendR = input.int(0, "Weekly extra right extension (bars)", minval = 0, maxval = 200, group = gW, tooltip = "The weekly lines run this many bars FURTHER RIGHT than the daily lines, so the W- tag sits to the right of the D- tag when a weekly and daily level overlap. 0 (default) = all lines equal length and every tag terminates at the same right edge. Bump it up only if overlapping W-/D- tags collide.")
 
 // ── Daily profile (tactical structure) ───────────────────────────────────────
 gD = "Daily profile (thin / dashed · D- tags)"
@@ -60,10 +66,10 @@ dPoc    = input.bool(true, "POC",     inline = "d1", group = gD)
 dVa     = input.bool(true, "VAH/VAL", inline = "d1", group = gD)
 dHvn    = input.bool(true, "HVN",     inline = "d1", group = gD)
 dLvn    = input.bool(true, "LVN",     inline = "d1", group = gD)
-dPocCol = input.color(#EF9A9A, "POC", inline = "d2", group = gD)
-dVaCol  = input.color(#FFCC80, "VA",  inline = "d2", group = gD)
-dHvnCol = input.color(#80CBC4, "HVN", inline = "d2", group = gD)
-dLvnCol = input.color(#EF9A9A, "LVN", inline = "d2", group = gD)
+dPocCol = input.color(#2E7D32, "POC", inline = "d2", group = gD)
+dVaCol  = input.color(#2E7D32, "VA",  inline = "d2", group = gD)
+dHvnCol = input.color(#2E7D32, "HVN", inline = "d2", group = gD)
+dLvnCol = input.color(#2E7D32, "LVN", inline = "d2", group = gD)
 dWidth  = input.int(1, "Daily line width", inline = "ds", minval = 1, maxval = 6, group = gD)
 dStyle  = input.string("dashed", "style", options = ["solid", "dashed", "dotted"], inline = "ds", group = gD, tooltip = "Default dashed so the daily set is easy to tell apart from the bold weekly set.")
 
@@ -91,11 +97,15 @@ ma4On  = input.bool(true,  "SMA", inline = "ma4", group = gMA)
 ma4Len = input.int(200, "len",   inline = "ma4", minval = 1, group = gMA)
 ma4Col = input.color(#AB47BC, "", inline = "ma4", group = gMA)
 ma4W   = input.int(2, "w",        inline = "ma4", minval = 1, maxval = 6, group = gMA)
+ma5On  = input.bool(true,  "SMA", inline = "ma5", group = gMA)
+ma5Len = input.int(250, "len",   inline = "ma5", minval = 1, group = gMA)
+ma5Col = input.color(#6A1B9A, "", inline = "ma5", group = gMA)
+ma5W   = input.int(2, "w",        inline = "ma5", minval = 1, maxval = 6, group = gMA)
 
-// ── Session levels + daily-bias HUD ──────────────────────────────────────────
-// Flat ORB / PDH-PDL / PWH-PWL / PMH-PML lines (RTH, timeframe-independent), plus a HUD
-// that reads the day's direction off the OPEN: nearest wall above = resistance, nearest
-// below = support — ranked across EVERY level this script draws (VP nodes, SMAs, sessions).
+// ── Session levels + HUD ──────────────────────────────────────────────────────
+// Flat ORB / PDH-PDL / PWH-PWL / PMH-PML lines (RTH, timeframe-independent), plus a small
+// HUD that reads momentum + structure at a glance: daily RSI, weekly RSI, and the weekly
+// trend (higher-high/higher-low uptrend, lower-high/lower-low downtrend, or sideways range).
 gH = "Session levels + HUD"
 rthSess  = input.session("0930-1600", "NY RTH session (anchors 9:30 open)", group = gH)
 rthTz    = input.string("America/New_York", "Session timezone", group = gH)
@@ -105,22 +115,58 @@ showPWlv = input.bool(true, "PWH / PWL", inline = "s2", group = gH)
 showPMlv = input.bool(true, "PMH / PML", inline = "s2", group = gH)
 orMin    = input.int(15, "ORB minutes", minval = 5, step = 5, group = gH)
 orBaseTf = input.timeframe("15", "ORB base TF (lock)", group = gH)
-cSess    = input.color(#90A4AE, "Session-level color", group = gH)
-showHUD  = input.bool(true, "Show daily-bias HUD", group = gH)
-hudNear  = input.float(0.15, "Open 'at' a wall within (%)", minval = 0, step = 0.01, group = gH)
+cSess     = input.color(color.black, "Session-level color (PDH/PDL/PWH/PWL/PMH/PML/ORB)", group = gH, tooltip = "Default black — switch to white/gray on a dark chart background.")
+sessStyle = input.string("solid", "Session line style", options = ["solid", "dashed", "dotted"], inline = "ss", group = gH)
+sessWidth = input.int(1, "width", inline = "ss", minval = 1, maxval = 6, group = gH)
+showHUD  = input.bool(true, "Show RSI / weekly-trend HUD", group = gH)
 hudPos   = input.string("top_left", "HUD position", options = ["top_left", "top_right", "bottom_left", "bottom_right"], group = gH)
-sigTF    = input.timeframe("15", "Decision signal candle TF", group = gH, tooltip = "SHORT = a candle of this TF rejects at resistance (wick in, closes back below). LONG = a candle closes back above support (dips in, closes over). Default 15m.")
-armPct   = input.float(0.25, "Arm a setup when the open is within % of the wall", minval = 0, step = 0.05, group = gH, tooltip = "Location gate: only propose a SHORT when the day OPENED within this % of resistance, and a LONG when it opened within this % of support. Opened far from both = NO EDGE — no blind shorts mid-range.")
+rsiLen   = input.int(14, "RSI length (daily + weekly)", minval = 2, group = gH)
+wTrendLen = input.int(8, "Weekly-trend lookback (weeks)", minval = 2, group = gH, tooltip = "Compares the last N weeks' high/low range to the prior N weeks': higher high + higher low = uptrend, lower high + lower low = downtrend, otherwise sideways range.")
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 f_lblSize(string s) => s == "tiny" ? size.tiny : s == "small" ? size.small : s == "large" ? size.large : size.normal
 f_lnStyle(string s) => s == "dashed" ? line.style_dashed : s == "dotted" ? line.style_dotted : line.style_solid
 f_pos(string s) => s == "top_right" ? position.top_right : s == "bottom_left" ? position.bottom_left : s == "bottom_right" ? position.bottom_right : position.top_left
 
-// HUD pool — every level drawn via f_level pushes its price + name here so the HUD can
-// rank the nearest wall to the open across VP nodes, SMAs and session levels alike.
-var float[]  hudP = array.new_float()
-var string[] hudN = array.new_string()
+// HUD helpers — RSI tint/label and the weekly-trend code → text/color.
+f_rsiCol(r)   => na(r) ? color.new(color.gray, 30) : r >= 70 ? color.new(color.red, 0) : r <= 30 ? color.new(color.green, 0) : color.new(color.gray, 20)
+f_rsiTxt(r)   => na(r) ? "—" : str.tostring(r, "0.0") + (r >= 70 ? "  OB" : r <= 30 ? "  OS" : "")
+f_trendTxt(c) => c == 2 ? "Uptrend — HH / HL" : c == 1 ? "Downtrend — LH / LL" : "Sideways — range"
+f_trendCol(c) => c == 2 ? color.new(color.green, 0) : c == 1 ? color.new(color.red, 0) : color.new(color.gray, 20)
+// YTD % text + sign tint (green up / red down), and the ATH-drawdown tint (green near highs → red deep).
+f_pctTxt(p)   => na(p) ? "—" : (p >= 0 ? "+" : "") + str.tostring(p, "0.0") + "%"
+f_signCol(p)  => na(p) ? color.new(color.gray, 30) : p >= 0 ? color.new(color.green, 0) : color.new(color.red, 0)
+f_athCol(p)   => na(p) ? color.new(color.gray, 30) : p >= -1.0 ? color.new(color.green, 0) : p <= -20.0 ? color.new(color.red, 0) : color.new(color.gray, 20)
+// Year-start open + running all-time high, read off daily bars (deep history, TF-independent).
+f_ytdAth() =>
+    var float _yStart = na
+    var float _ath    = na
+    _ath := na(_ath) ? high : math.max(_ath, high)
+    if na(_yStart) or year != year[1]
+        _yStart := open
+    [_yStart, _ath]
+// Weekly trend code (run via request.security on "W"): compare the last `len` weeks'
+// high/low range to the prior `len` weeks' → 2 = HH+HL uptrend, 1 = LH+LL downtrend, 0 = sideways.
+f_wtrend(len) =>
+    _recentHi = ta.highest(high, len)
+    _recentLo = ta.lowest(low, len)
+    _priorHi  = ta.highest(high[len], len)
+    _priorLo  = ta.lowest(low[len], len)
+    _up = _recentHi > _priorHi and _recentLo > _priorLo
+    _dn = _recentHi < _priorHi and _recentLo < _priorLo
+    _up ? 2 : _dn ? 1 : 0
+
+// Draw queue — f_level pushes each level here instead of drawing immediately; the
+// confluence pass on the last bar clusters levels within confPct% and draws the
+// merged result. Parallel arrays, pushed in lockstep (see pine-parallel-arrays rule).
+var float[]  qP   = array.new_float()
+var string[] qN   = array.new_string()
+var color[]  qC   = array.new_color()
+var int[]    qW   = array.new_int()
+var string[] qSty = array.new_string()
+var int[]    qXL  = array.new_int()
+var int[]    qXR  = array.new_int()
+var bool[]   qTag = array.new_bool()
 
 // SMA values (computed every bar; drawn FLAT at the current value on the last bar).
 // When locked to Daily/Weekly, pull the SMA from that higher timeframe via request.security
@@ -130,6 +176,7 @@ sma1 = maTF == "Chart" ? ta.sma(maSrc, ma1Len) : request.security(syminfo.ticker
 sma2 = maTF == "Chart" ? ta.sma(maSrc, ma2Len) : request.security(syminfo.tickerid, _maTF, ta.sma(maSrc, ma2Len), lookahead = barmerge.lookahead_off)
 sma3 = maTF == "Chart" ? ta.sma(maSrc, ma3Len) : request.security(syminfo.tickerid, _maTF, ta.sma(maSrc, ma3Len), lookahead = barmerge.lookahead_off)
 sma4 = maTF == "Chart" ? ta.sma(maSrc, ma4Len) : request.security(syminfo.tickerid, _maTF, ta.sma(maSrc, ma4Len), lookahead = barmerge.lookahead_off)
+sma5 = maTF == "Chart" ? ta.sma(maSrc, ma5Len) : request.security(syminfo.tickerid, _maTF, ta.sma(maSrc, ma5Len), lookahead = barmerge.lookahead_off)
 
 // ── Session levels (ORB RTH-locked; PDH/PDL/PWH/PWL/PMH/PML from the regular session) ──
 _orBaseMin = timeframe.in_seconds(orBaseTf) / 60.0
@@ -152,17 +199,31 @@ f_or() =>
 [orh, orl] = request.security(syminfo.tickerid, orBaseTf, f_or(), lookahead = barmerge.lookahead_on)
 
 rthTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
-[pdh, pdl] = request.security(rthTkr, "D", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+[pdhPrev, pdlPrev] = request.security(rthTkr, "D", [high[1], low[1]], lookahead = barmerge.lookahead_on)
 [pwh, pwl] = request.security(rthTkr, "W", [high[1], low[1]], lookahead = barmerge.lookahead_on)
 [pmh, pml] = request.security(rthTkr, "M", [high[1], low[1]], lookahead = barmerge.lookahead_on)
 
-// Today's RTH open / hi / lo — pulled straight from the current REGULAR-session daily bar.
-// (Bar-by-bar session tracking latched on 1993's first session because deep history is
-//  served as daily bars where the RTH edge fires only once — "open 43.97" bug.)
-[todayOpen, todayHi, todayLo] = request.security(rthTkr, "D", [open, high, low], lookahead = barmerge.lookahead_off)
+// Today's RTH hi / lo — pulled straight from the current REGULAR-session daily bar
+// (robust on 24h / deep-history charts; used for the PDH/PDL roll below).
+[todayHi, todayLo] = request.security(rthTkr, "D", [high, low], lookahead = barmerge.lookahead_off)
 
-// Last COMPLETED signal-TF candle (default 15m) — for the SHORT/LONG decision triggers.
-[sigH, sigL, sigC] = request.security(syminfo.tickerid, sigTF, [high[1], low[1], close[1]], lookahead = barmerge.lookahead_off)
+// PDH/PDL roll at the 16:00 ET cash close (= 3pm CST): while the RTH session is LIVE,
+// "prior day" is yesterday (pdhPrev); once the session has CLOSED (chart time is outside
+// 0930-1600), roll to today's just-completed session high/low (todayHi/todayLo). So after the
+// 3pm CST close the lines snap to the day that just finished, and hold through the overnight.
+inRthNow = not na(time(timeframe.period, rthSess, rthTz))
+pdh = inRthNow ? pdhPrev : todayHi
+pdl = inRthNow ? pdlPrev : todayLo
+
+// Daily & weekly RSI and the weekly trend code — for the HUD readout.
+dRsi   = request.security(syminfo.tickerid, "D", ta.rsi(close, rsiLen), lookahead = barmerge.lookahead_off)
+wRsi   = request.security(syminfo.tickerid, "W", ta.rsi(close, rsiLen), lookahead = barmerge.lookahead_off)
+wTrend = request.security(syminfo.tickerid, "W", f_wtrend(wTrendLen), lookahead = barmerge.lookahead_off)
+
+// Year-start open + all-time high (daily bars) → YTD % and % below ATH for the HUD.
+[yStart, ath] = request.security(syminfo.tickerid, "D", f_ytdAth(), lookahead = barmerge.lookahead_off)
+ytdPct = na(yStart) or yStart == 0 ? na : (close - yStart) / yStart * 100.0
+athPct = na(ath)    or ath    == 0 ? na : (close - ath)    / ath    * 100.0   // ≤ 0 = how far below the ATH
 
 // Build a volume profile from fine sub-bars (h/l/v). Pure: no globals, all via params.
 // Returns [pocPrice, vah, val, hvnPrices[], lvnPrices[]]. Prices na / arrays empty when not enough data.
@@ -256,11 +317,16 @@ f_profile(h, l, v, cols, vaP, hvP, lvP) =>
 // Draw one flat level line + right-side tag into the shared stores.
 f_level(ln, lb, xl, xr, price, txt, c, w, sty, tsz, tag) =>
     if not na(price)
-        array.push(ln, line.new(xl, price, xr, price, color = c, width = w, style = f_lnStyle(sty)))
-        array.push(hudP, price)   // feed the HUD pool
-        array.push(hudN, txt)
-        if tag
-            array.push(lb, label.new(xr, price, txt + " " + str.tostring(price, format.mintick), style = label.style_label_left, color = c, textcolor = color.white, size = f_lblSize(tsz)))
+        // Queue the level instead of drawing now; the confluence pass (on the last bar)
+        // clusters levels within confPct% and draws one merged line per cluster.
+        array.push(qP,   price)
+        array.push(qN,   txt)
+        array.push(qC,   c)
+        array.push(qW,   w)
+        array.push(qSty, sty)
+        array.push(qXL,  xl)
+        array.push(qXR,  xr)
+        array.push(qTag, tag)
 
 // Proximity cutoffs for a node set: keep the keepBelow nearest below px and the keepAbove nearest above.
 // Returns [belowThr, aboveThr]: a below-node shows when price >= belowThr; an above-node when price <= aboveThr.
@@ -390,7 +456,7 @@ var float wPocLvl = na
 var float wVahLvl = na
 var float wValLvl = na
 
-var table hudTbl = table.new(f_pos(hudPos), 2, 6, border_width = 1, frame_width = 1, frame_color = color.new(color.gray, 50))
+var table hudTbl = table.new(f_pos(hudPos), 2, 5, border_width = 1, frame_width = 1, frame_color = color.new(color.gray, 50))
 
 if barstate.islast
     if array.size(vpLn) > 0
@@ -401,8 +467,14 @@ if barstate.islast
             label.delete(array.get(vpLb, _i))
     array.clear(vpLn)
     array.clear(vpLb)
-    array.clear(hudP)
-    array.clear(hudN)
+    array.clear(qP)
+    array.clear(qN)
+    array.clear(qC)
+    array.clear(qW)
+    array.clear(qSty)
+    array.clear(qXL)
+    array.clear(qXR)
+    array.clear(qTag)
 
     _xL = math.max(bar_index - lineLen, bar_index - 9000)
     _xR  = bar_index + rightPad
@@ -466,120 +538,76 @@ if barstate.islast
         f_level(vpLn, vpLb, _xL, _xR, sma3, maPfx + "SMA " + str.tostring(ma3Len), ma3Col, ma3W, maStyle, tagSize, showTags)
     if ma4On
         f_level(vpLn, vpLb, _xL, _xR, sma4, maPfx + "SMA " + str.tostring(ma4Len), ma4Col, ma4W, maStyle, tagSize, showTags)
+    if ma5On
+        f_level(vpLn, vpLb, _xL, _xR, sma5, maPfx + "SMA " + str.tostring(ma5Len), ma5Col, ma5W, maStyle, tagSize, showTags)
 
     // Session levels (ORB / PD / PW / PM) — flat lines; also feed the HUD pool.
     if showORlv
-        f_level(vpLn, vpLb, _xL, _xR,  orh, "ORH", cSess, 1, "solid", tagSize, showTags)
-        f_level(vpLn, vpLb, _xL, _xR,  orl, "ORL", cSess, 1, "solid", tagSize, showTags)
+        f_level(vpLn, vpLb, _xL, _xR,  orh, "ORH", cSess, sessWidth, sessStyle, tagSize, showTags)
+        f_level(vpLn, vpLb, _xL, _xR,  orl, "ORL", cSess, sessWidth, sessStyle, tagSize, showTags)
     if showPDlv
-        f_level(vpLn, vpLb, _xL, _xR,  pdh, "PDH", cSess, 1, "solid", tagSize, showTags)
-        f_level(vpLn, vpLb, _xL, _xR,  pdl, "PDL", cSess, 1, "solid", tagSize, showTags)
+        f_level(vpLn, vpLb, _xL, _xR,  pdh, "PDH", cSess, sessWidth, sessStyle, tagSize, showTags)
+        f_level(vpLn, vpLb, _xL, _xR,  pdl, "PDL", cSess, sessWidth, sessStyle, tagSize, showTags)
     if showPWlv
-        f_level(vpLn, vpLb, _xL, _xRW, pwh, "PWH", cSess, 1, "solid", tagSize, showTags)
-        f_level(vpLn, vpLb, _xL, _xRW, pwl, "PWL", cSess, 1, "solid", tagSize, showTags)
+        f_level(vpLn, vpLb, _xL, _xRW, pwh, "PWH", cSess, sessWidth, sessStyle, tagSize, showTags)
+        f_level(vpLn, vpLb, _xL, _xRW, pwl, "PWL", cSess, sessWidth, sessStyle, tagSize, showTags)
     if showPMlv
-        f_level(vpLn, vpLb, _xL, _xRW, pmh, "PMH", cSess, 1, "solid", tagSize, showTags)
-        f_level(vpLn, vpLb, _xL, _xRW, pml, "PML", cSess, 1, "solid", tagSize, showTags)
+        f_level(vpLn, vpLb, _xL, _xRW, pmh, "PMH", cSess, sessWidth, sessStyle, tagSize, showTags)
+        f_level(vpLn, vpLb, _xL, _xRW, pml, "PML", cSess, sessWidth, sessStyle, tagSize, showTags)
 
-    // ── HUD: Bias off the OPEN; Resistance/Support & Decision off PRICE NOW ──
-    if showHUD and not na(todayOpen) and array.size(hudP) > 0
-        // nearest wall above/below the OPEN (context) and above/below PRICE NOW (action)
-        float resPo = na
-        string resNo = ""
-        float supPo = na
-        string supNo = ""
-        float resP = na
-        string resN = ""
-        float supP = na
-        string supN = ""
-        for _i = 0 to array.size(hudP) - 1
-            _p = array.get(hudP, _i)
-            string _nm = array.get(hudN, _i)
-            if _p > todayOpen
-                if na(resPo) or _p < resPo
-                    resPo := _p
-                    resNo := _nm
-            else if _p < todayOpen
-                if na(supPo) or _p > supPo
-                    supPo := _p
-                    supNo := _nm
-            if _p > close
-                if na(resP) or _p < resP
-                    resP := _p
-                    resN := _nm
-            else if _p < close
-                if na(supP) or _p > supP
-                    supP := _p
-                    supN := _nm
-        float dUpO = not na(resPo) ? (resPo - todayOpen) / todayOpen * 100.0 : na
-        float dDnO = not na(supPo) ? (todayOpen - supPo) / todayOpen * 100.0 : na
-        float dUp  = not na(resP)  ? (resP - close) / close * 100.0 : na   // from PRICE NOW
-        float dDn  = not na(supP)  ? (close - supP) / close * 100.0 : na
+    // ── Confluence merge + draw: cluster queued levels within confPct%, draw one line ──
+    // Greedy from a seed: each unused level starts a cluster, then every other unused
+    // level within confPct% joins it. The merged line sits at the member average, is
+    // tagged with every source name, drawn one step thicker in the merge color.
+    _nq = array.size(qP)
+    if _nq > 0
+        _used = array.new_bool(_nq, false)
+        for _i = 0 to _nq - 1
+            if not array.get(_used, _i)
+                array.set(_used, _i, true)
+                _seedP = array.get(qP, _i)
+                float  _sum = _seedP
+                int    _cnt = 1
+                string _nm  = array.get(qN, _i)
+                color  _col = array.get(qC, _i)
+                int    _w   = array.get(qW, _i)
+                string _sty = array.get(qSty, _i)
+                int    _xl  = array.get(qXL, _i)
+                int    _xr  = array.get(qXR, _i)
+                bool   _tg  = array.get(qTag, _i)
+                // inner loop only when there's a later element (guards the for-counts-down trap)
+                if confMerge and _i <= _nq - 2
+                    for _j = _i + 1 to _nq - 1
+                        if not array.get(_used, _j)
+                            _pj = array.get(qP, _j)
+                            if math.abs(_pj - _seedP) / _seedP * 100.0 <= confPct
+                                array.set(_used, _j, true)
+                                _sum += _pj
+                                _cnt += 1
+                                _nm  := _nm + " + " + array.get(qN, _j)
+                                _w   := math.max(_w, array.get(qW, _j))
+                                _xl  := math.min(_xl, array.get(qXL, _j))
+                                _xr  := math.max(_xr, array.get(qXR, _j))
+                                _tg  := _tg or array.get(qTag, _j)
+                _price   = _sum / _cnt
+                _drawCol = _cnt > 1 ? confCol : _col
+                _drawW   = _cnt > 1 ? _w + 1 : _w
+                array.push(vpLn, line.new(_xl, _price, _xr, _price, color = _drawCol, width = _drawW, style = f_lnStyle(_sty)))
+                if _tg
+                    array.push(vpLb, label.new(_xr, _price, _nm + " " + str.tostring(_price, format.mintick), style = label.style_label_left, color = _drawCol, textcolor = color.white, size = f_lblSize(tagSize)))
 
-        // Bias = how the day OPENED relative to its walls (context, uses hudNear)
-        string bias = "Opened mid-range — no location at the open"
-        color  bCol = color.new(color.gray, 0)
-        if not na(dUpO) and dUpO <= hudNear
-            bias := "Opened INTO resistance (" + resNo + ")"
-            bCol := color.new(color.red, 0)
-        else if not na(dDnO) and dDnO <= hudNear
-            bias := "Opened ON support (" + supNo + ")"
-            bCol := color.new(color.green, 0)
-        else if not na(dUpO) and not na(dDnO) and dDnO > dUpO * 1.5
-            bias := "Opened high — nearer resistance (" + resNo + ")"
-            bCol := color.new(color.red, 25)
-        else if not na(dUpO) and not na(dDnO) and dUpO > dDnO * 1.5
-            bias := "Opened low — nearer support (" + supNo + ")"
-            bCol := color.new(color.green, 25)
-
-        // Regime (structure): above the anchor SMA (200 by default) = long lean, below = short.
-        float anchor = not na(sma4) ? sma4 : na
-        bool bull = not na(anchor) ? close > anchor : close > todayOpen
-        // Decision — three layers:
-        //   1) AT a wall + signal candle fired -> live SHORT/LONG
-        //   2) AT a wall, no trigger yet -> ARMED, wait for the candle
-        //   3) mid-range -> the structural PLAN (buy the pullback / sell the rally) with a
-        //      clear level + stop, instead of a dead "no edge".
-        bool atRes = not na(dUp) and dUp <= armPct
-        bool atSup = not na(dDn) and dDn <= armPct
-        bool shortTrig = not na(resP) and not na(sigH) and not na(sigC) and sigH >= resP and sigC < resP
-        bool longTrig  = not na(supP) and not na(sigL) and not na(sigC) and sigL <= supP and sigC > supP
-        string decision = "WAIT — no clear structure"
-        color  dCol = color.new(color.gray, 0)
-        if atRes and shortTrig
-            decision := "SHORT — " + str.tostring(sigTF) + " rejected " + resN + " (stop > it)"
-            dCol := color.new(color.red, 0)
-        else if atSup and longTrig
-            decision := "LONG — " + str.tostring(sigTF) + " closed above " + supN + " (stop < it)"
-            dCol := color.new(color.green, 0)
-        else if atRes
-            decision := "ARMED SHORT — at " + resN + "; wait for the " + str.tostring(sigTF) + " rejection (stop > it)"
-            dCol := color.new(color.red, 40)
-        else if atSup
-            decision := "ARMED LONG — at " + supN + "; wait for the " + str.tostring(sigTF) + " close above (stop < it)"
-            dCol := color.new(color.green, 40)
-        else if bull and not na(supP)
-            decision := "PLAN LONG — buy pullback to " + supN + " " + str.tostring(supP, format.mintick) + " (stop < it)" + (na(resP) ? "" : "; target " + resN + " " + str.tostring(resP, format.mintick))
-            dCol := color.new(color.green, 55)
-        else if not bull and not na(resP)
-            decision := "PLAN SHORT — sell rally to " + resN + " " + str.tostring(resP, format.mintick) + " (stop > it)" + (na(supP) ? "" : "; target " + supN + " " + str.tostring(supP, format.mintick))
-            dCol := color.new(color.red, 55)
-
-        string resTxt = na(resP) ? "—" : resN + " " + str.tostring(resP, format.mintick) + "  (+" + str.tostring(dUp, "0.00") + "%)"
-        string supTxt = na(supP) ? "—" : supN + " " + str.tostring(supP, format.mintick) + "  (−" + str.tostring(dDn, "0.00") + "%)"
-
-        table.cell(hudTbl, 0, 0, "TODAY", text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
-        table.cell(hudTbl, 1, 0, "open " + str.tostring(todayOpen, format.mintick), text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
-        table.cell(hudTbl, 0, 1, "Resistance", text_color = color.white, bgcolor = color.new(color.red, 20), text_size = size.small)
-        table.cell(hudTbl, 1, 1, resTxt, text_color = color.white, bgcolor = color.new(color.red, 20), text_size = size.small)
-        table.cell(hudTbl, 0, 2, "Support", text_color = color.white, bgcolor = color.new(color.green, 20), text_size = size.small)
-        table.cell(hudTbl, 1, 2, supTxt, text_color = color.white, bgcolor = color.new(color.green, 20), text_size = size.small)
-        table.cell(hudTbl, 0, 3, "Bias", text_color = color.white, bgcolor = bCol, text_size = size.small)
-        table.cell(hudTbl, 1, 3, bias, text_color = color.white, bgcolor = bCol, text_size = size.small)
-        table.cell(hudTbl, 0, 4, "Decision", text_color = color.white, bgcolor = dCol, text_size = size.small)
-        table.cell(hudTbl, 1, 4, decision, text_color = color.white, bgcolor = dCol, text_size = size.small)
-        table.cell(hudTbl, 0, 5, "Now", text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
-        table.cell(hudTbl, 1, 5, str.tostring(close, format.mintick) + (close >= todayOpen ? "  ▲ vs open" : "  ▼ vs open"), text_color = close >= todayOpen ? color.lime : color.red, bgcolor = color.new(color.black, 0), text_size = size.small)
+    // ── HUD: daily RSI · weekly RSI · weekly trend · YTD · % from ATH ────────
+    if showHUD
+        table.cell(hudTbl, 0, 0, "Daily RSI", text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
+        table.cell(hudTbl, 1, 0, f_rsiTxt(dRsi), text_color = color.white, bgcolor = f_rsiCol(dRsi), text_size = size.small)
+        table.cell(hudTbl, 0, 1, "Weekly RSI", text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
+        table.cell(hudTbl, 1, 1, f_rsiTxt(wRsi), text_color = color.white, bgcolor = f_rsiCol(wRsi), text_size = size.small)
+        table.cell(hudTbl, 0, 2, "Weekly trend", text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
+        table.cell(hudTbl, 1, 2, f_trendTxt(wTrend), text_color = color.white, bgcolor = f_trendCol(wTrend), text_size = size.small)
+        table.cell(hudTbl, 0, 3, "YTD", text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
+        table.cell(hudTbl, 1, 3, f_pctTxt(ytdPct), text_color = color.white, bgcolor = f_signCol(ytdPct), text_size = size.small)
+        table.cell(hudTbl, 0, 4, "From ATH", text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
+        table.cell(hudTbl, 1, 4, f_pctTxt(athPct), text_color = color.white, bgcolor = f_athCol(athPct), text_size = size.small)
 
 // ── Alerts on the WEEKLY key levels (the structural ones) ────────────────────
 alertcondition(not na(wPocLvl) and low <= wPocLvl and high >= wPocLvl, "Price at weekly POC", "{{ticker}} trading at the weekly Volume Profile POC")

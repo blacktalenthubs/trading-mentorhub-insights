@@ -1,0 +1,95 @@
+//@version=5
+// SMA Stack + Drawdown HUD — 8/21/50/100/200/250 SMAs (all solid) and a compact HUD:
+// % off the all-time high, YTD, daily & weekly RSI, plus a DRAWDOWN LADDER — the price
+// that would put the symbol −10 / −20 / −30 / −40% below its ATH. Read it to gauge where
+// price has to go for a given market drop (e.g. "SPY is −20% at $X").
+indicator("SMA Stack + Drawdown HUD", "SMA+DD", overlay = true)
+
+// ── Moving averages (all solid) ──────────────────────────────────────────────
+// 8 green · 21 purple · 50 yellow · 100 blue · 200 red · 250 deep red. One shared width
+// and solid style; each length/color is editable.
+gMA = "Moving averages (SMA · solid)"
+maSrc = input.source(close, "Source", group = gMA)
+maW   = input.int(2, "Line width (all SMAs)", minval = 1, maxval = 6, group = gMA)
+len1 = input.int(8,   "SMA 1 length", inline = "m1", group = gMA)
+c1   = input.color(#00C853, "",       inline = "m1", group = gMA)   // green
+len2 = input.int(21,  "SMA 2 length", inline = "m2", group = gMA)
+c2   = input.color(#8E24AA, "",       inline = "m2", group = gMA)   // purple
+len3 = input.int(50,  "SMA 3 length", inline = "m3", group = gMA)
+c3   = input.color(#FDD835, "",       inline = "m3", group = gMA)   // yellow
+len4 = input.int(100, "SMA 4 length", inline = "m4", group = gMA)
+c4   = input.color(#2962FF, "",       inline = "m4", group = gMA)   // blue
+len5 = input.int(200, "SMA 5 length", inline = "m5", group = gMA)
+c5   = input.color(#E53935, "",       inline = "m5", group = gMA)   // red
+len6 = input.int(250, "SMA 6 length", inline = "m6", group = gMA)
+c6   = input.color(#7F0000, "",       inline = "m6", group = gMA)   // deep red
+
+sma1 = ta.sma(maSrc, len1)
+sma2 = ta.sma(maSrc, len2)
+sma3 = ta.sma(maSrc, len3)
+sma4 = ta.sma(maSrc, len4)
+sma5 = ta.sma(maSrc, len5)
+sma6 = ta.sma(maSrc, len6)
+
+plot(sma1, "SMA 1", color = c1, linewidth = maW, style = plot.style_line)
+plot(sma2, "SMA 2", color = c2, linewidth = maW, style = plot.style_line)
+plot(sma3, "SMA 3", color = c3, linewidth = maW, style = plot.style_line)
+plot(sma4, "SMA 4", color = c4, linewidth = maW, style = plot.style_line)
+plot(sma5, "SMA 5", color = c5, linewidth = maW, style = plot.style_line)
+plot(sma6, "SMA 6", color = c6, linewidth = maW, style = plot.style_line)
+
+// ── HUD ───────────────────────────────────────────────────────────────────────
+gH = "HUD"
+showHUD = input.bool(true, "Show HUD", group = gH)
+hudPos  = input.string("top_right", "HUD position", options = ["top_left", "top_right", "bottom_left", "bottom_right"], group = gH)
+rsiLen  = input.int(14, "RSI length (daily + weekly)", minval = 2, group = gH)
+dd1 = input.float(10, "Drawdown level 1 (%)", minval = 1, group = gH)
+dd2 = input.float(20, "Drawdown level 2 (%)", minval = 1, group = gH)
+dd3 = input.float(30, "Drawdown level 3 (%)", minval = 1, group = gH)
+dd4 = input.float(40, "Drawdown level 4 (%)", minval = 1, group = gH)
+
+f_pos(s) => s == "top_left" ? position.top_left : s == "bottom_left" ? position.bottom_left : s == "bottom_right" ? position.bottom_right : position.top_right
+// RSI tint/label, signed-% tint, ATH-drawdown tint (green near highs → red deep).
+f_rsiCol(r) => na(r) ? color.new(color.gray, 30) : r >= 70 ? color.new(color.red, 0) : r <= 30 ? color.new(color.green, 0) : color.new(color.gray, 20)
+f_rsiTxt(r) => na(r) ? "—" : str.tostring(r, "0.0") + (r >= 70 ? "  OB" : r <= 30 ? "  OS" : "")
+f_pctTxt(p) => na(p) ? "—" : (p >= 0 ? "+" : "") + str.tostring(p, "0.0") + "%"
+f_signCol(p) => na(p) ? color.new(color.gray, 30) : p >= 0 ? color.new(color.green, 0) : color.new(color.red, 0)
+f_athCol(p) => na(p) ? color.new(color.gray, 30) : p >= -1.0 ? color.new(color.green, 0) : p <= -20.0 ? color.new(color.red, 0) : color.new(color.gray, 20)
+// a drawdown-ladder level: tint red once price has fallen to/through it, gray while still above.
+f_ddCol(lvl) => na(lvl) ? color.new(color.gray, 30) : close <= lvl ? color.new(color.red, 0) : color.new(color.gray, 30)
+
+// Year-start open + running all-time high, read off daily bars (deep history, TF-independent).
+f_ytdAth() =>
+    var float _yStart = na
+    var float _ath    = na
+    _ath := na(_ath) ? high : math.max(_ath, high)
+    if na(_yStart) or year != year[1]
+        _yStart := open
+    [_yStart, _ath]
+
+dRsi = request.security(syminfo.tickerid, "D", ta.rsi(close, rsiLen), lookahead = barmerge.lookahead_off)
+wRsi = request.security(syminfo.tickerid, "W", ta.rsi(close, rsiLen), lookahead = barmerge.lookahead_off)
+[yStart, ath] = request.security(syminfo.tickerid, "D", f_ytdAth(), lookahead = barmerge.lookahead_off)
+ytdPct = na(yStart) or yStart == 0 ? na : (close - yStart) / yStart * 100.0
+athPct = na(ath)    or ath    == 0 ? na : (close - ath)    / ath    * 100.0   // ≤ 0 = how far below the ATH
+// price that sits p% below the ATH (the drawdown ladder).
+ddLvl(p) => na(ath) ? na : ath * (1.0 - p / 100.0)
+
+var table hud = table.new(f_pos(hudPos), 2, 8, border_width = 1, frame_width = 1, frame_color = color.new(color.gray, 50))
+if barstate.islast and showHUD
+    table.cell(hud, 0, 0, "From ATH", text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
+    table.cell(hud, 1, 0, f_pctTxt(athPct), text_color = color.white, bgcolor = f_athCol(athPct), text_size = size.small)
+    table.cell(hud, 0, 1, "YTD", text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
+    table.cell(hud, 1, 1, f_pctTxt(ytdPct), text_color = color.white, bgcolor = f_signCol(ytdPct), text_size = size.small)
+    table.cell(hud, 0, 2, "Daily RSI", text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
+    table.cell(hud, 1, 2, f_rsiTxt(dRsi), text_color = color.white, bgcolor = f_rsiCol(dRsi), text_size = size.small)
+    table.cell(hud, 0, 3, "Weekly RSI", text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
+    table.cell(hud, 1, 3, f_rsiTxt(wRsi), text_color = color.white, bgcolor = f_rsiCol(wRsi), text_size = size.small)
+    table.cell(hud, 0, 4, "−" + str.tostring(dd1, "0") + "% at", text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
+    table.cell(hud, 1, 4, na(ath) ? "—" : str.tostring(ddLvl(dd1), format.mintick), text_color = color.white, bgcolor = f_ddCol(ddLvl(dd1)), text_size = size.small)
+    table.cell(hud, 0, 5, "−" + str.tostring(dd2, "0") + "% at", text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
+    table.cell(hud, 1, 5, na(ath) ? "—" : str.tostring(ddLvl(dd2), format.mintick), text_color = color.white, bgcolor = f_ddCol(ddLvl(dd2)), text_size = size.small)
+    table.cell(hud, 0, 6, "−" + str.tostring(dd3, "0") + "% at", text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
+    table.cell(hud, 1, 6, na(ath) ? "—" : str.tostring(ddLvl(dd3), format.mintick), text_color = color.white, bgcolor = f_ddCol(ddLvl(dd3)), text_size = size.small)
+    table.cell(hud, 0, 7, "−" + str.tostring(dd4, "0") + "% at", text_color = color.white, bgcolor = color.new(color.black, 0), text_size = size.small)
+    table.cell(hud, 1, 7, na(ath) ? "—" : str.tostring(ddLvl(dd4), format.mintick), text_color = color.white, bgcolor = f_ddCol(ddLvl(dd4)), text_size = size.small)

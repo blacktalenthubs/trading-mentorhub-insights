@@ -1,0 +1,138 @@
+//@version=5
+// Auto S/R · pivot bases — auto-detected support/resistance that fills in the structure a
+// wide fib skips. It finds swing highs/lows (pivots), MERGES the ones that stack at the same
+// price into one zone, then draws the most SIGNIFICANT zones as flat lines.
+//
+//   • Significance = prominence — how far a swing stands out from the bars around it. A big
+//     base low or breakout high is picked even if price only tagged it ONCE; repeat touches
+//     add a bonus on top (Repeat-touch weight).
+//   • Auto flip — a level ABOVE price is resistance (red), BELOW is support (green); a broken
+//     resistance re-colors to support once price trades above it.
+//   • YTD scope by default — only this year's swing levels (matches the fib's YTD window), so
+//     decades-old lows far below price don't crowd out the relevant structure.
+//
+// Load it alongside the fib overlay on a DAILY chart. Fewer lines → raise Pivot strength or
+// lower Max levels; more → the opposite. Min touches = 1 keeps single-touch key swings.
+indicator("Auto S/R · pivot bases", "Auto S/R", overlay = true, max_lines_count = 500, max_labels_count = 500)
+
+gP = "Pivots & clustering"
+scope    = input.string("YTD", "Level scope", options = ["YTD", "Last N bars", "All history"], group = gP, tooltip = "YTD = only levels whose most recent touch is this calendar year (matches the fib's YTD window; keeps lines near price). Last N bars = a rolling lookback. All history = every level (on a deep daily chart this surfaces decades-old lows far below price).")
+lookbackBars = input.int(250, "Lookback (bars) — for 'Last N bars'", minval = 20, group = gP)
+pivotLen = input.int(10, "Pivot strength (bars each side)", minval = 2, group = gP, tooltip = "A swing high/low must be the highest/lowest over this many bars on BOTH sides. Bigger = fewer, more structural levels (10–15 good on a daily).")
+tolPct   = input.float(0.5, "Cluster band (%)", minval = 0.0, step = 0.05, group = gP, tooltip = "Pivots within this % of an existing level are counted as the SAME zone (a base edge / repeat touch) instead of a new line.")
+minTouch = input.int(1, "Min touches to draw", minval = 1, group = gP, tooltip = "Only draw a level tagged at least this many times. 1 = include single-touch key swings (recommended — ranking is by prominence). 2+ = only proven repeat levels.")
+touchW   = input.float(0.5, "Repeat-touch weight", minval = 0.0, step = 0.1, group = gP, tooltip = "How much a repeat touch boosts a level's rank. Score = prominence × (1 + weight × (touches − 1)). 0 = rank purely by prominence; higher = favor multi-touch walls.")
+
+gD = "Display"
+maxLevels = input.int(8, "Max levels to show", minval = 1, maxval = 50, group = gD, tooltip = "Draws the highest-scoring (most prominent / most-touched) zones first, up to this many.")
+nearOnly  = input.bool(false, "Only levels near price", group = gD)
+bandPct   = input.float(10.0, "Near-price band (%)", minval = 0.5, step = 0.5, group = gD, tooltip = "When 'Only levels near price' is on, hide zones further than this % from current price.")
+colSup = input.color(#00C853, "Support (below price)", group = gD)
+colRes = input.color(#E53935, "Resistance (above price)", group = gD)
+srStyle = input.string("solid", "Line style", options = ["solid", "dashed", "dotted"], group = gD)
+maxW    = input.int(4, "Max line width", minval = 1, maxval = 8, group = gD)
+extendR = input.bool(true, "Extend to the right edge", group = gD)
+rightPad = input.int(12, "Right padding (bars)", minval = 0, maxval = 120, group = gD)
+fromOrigin = input.bool(true, "Anchor line at the level's origin", group = gD, tooltip = "ON = the line starts at the bar the level first formed. OFF = a fixed length left of price.")
+lineLen = input.int(120, "Line length (bars)", minval = 10, group = gD, tooltip = "Used when 'Anchor at origin' is OFF.")
+showTags = input.bool(true, "Show tags", group = gD)
+tagSize = input.string("small", "Tag size", options = ["tiny", "small", "normal", "large"], group = gD)
+
+f_lblSize(s) => s == "tiny" ? size.tiny : s == "small" ? size.small : s == "large" ? size.large : size.normal
+f_lnStyle(s) => s == "dashed" ? line.style_dashed : s == "dotted" ? line.style_dotted : line.style_solid
+
+// Register a pivot into the zone store: merge into a cluster within tolPct% (running average,
+// touch++, keep the max prominence), else start a new zone. Arrays mutated in place by ref.
+f_register(_zP, _zT, _zFB, _zLB, _zYR, _zPr, _p, _pb, _yr, _prom, _tol) =>
+    _n = array.size(_zP)
+    _hit = -1
+    if _n > 0
+        for _i = 0 to _n - 1
+            if _hit == -1
+                _lv = array.get(_zP, _i)
+                if math.abs(_p - _lv) / _lv * 100.0 <= _tol
+                    _hit := _i
+    if _hit == -1
+        array.push(_zP, _p)
+        array.push(_zT, 1)
+        array.push(_zFB, _pb)
+        array.push(_zLB, _pb)
+        array.push(_zYR, _yr)
+        array.push(_zPr, _prom)
+    else
+        _t  = array.get(_zT, _hit)
+        _nt = _t + 1
+        array.set(_zP, _hit, (array.get(_zP, _hit) * _t + _p) / _nt)
+        array.set(_zT, _hit, _nt)
+        array.set(_zLB, _hit, _pb)
+        array.set(_zYR, _hit, _yr)
+        array.set(_zPr, _hit, math.max(array.get(_zPr, _hit), _prom))
+
+var float[] zP  = array.new_float()   // zone price (running average of its touches)
+var int[]   zT  = array.new_int()     // touch count
+var int[]   zFB = array.new_int()     // first bar the zone formed
+var int[]   zLB = array.new_int()     // most recent touch bar
+var int[]   zYR = array.new_int()     // calendar year of the most recent touch (for YTD scope)
+var float[] zPr = array.new_float()   // max prominence seen (how far the swing stood out)
+
+// Prominence: a pivot high's drop to the lowest low around it (and vice-versa) over a window
+// centered on the pivot. Bigger = a more significant swing (a real base / breakout, not noise).
+_win = 2 * pivotLen + 1
+loW = ta.lowest(low, _win)
+hiW = ta.highest(high, _win)
+ph = ta.pivothigh(high, pivotLen, pivotLen)
+pl = ta.pivotlow(low, pivotLen, pivotLen)
+if not na(ph)
+    f_register(zP, zT, zFB, zLB, zYR, zPr, ph, bar_index - pivotLen, year[pivotLen], ph - loW, tolPct)
+if not na(pl)
+    f_register(zP, zT, zFB, zLB, zYR, zPr, pl, bar_index - pivotLen, year[pivotLen], hiW - pl, tolPct)
+
+var line[]  srL  = array.new_line()
+var label[] srLb = array.new_label()
+
+if barstate.islast
+    if array.size(srL) > 0
+        for _i = 0 to array.size(srL) - 1
+            line.delete(array.get(srL, _i))
+    if array.size(srLb) > 0
+        for _i = 0 to array.size(srLb) - 1
+            label.delete(array.get(srLb, _i))
+    array.clear(srL)
+    array.clear(srLb)
+
+    // Greedily draw the highest-scoring unused zones first, up to maxLevels.
+    // score = prominence × (1 + touchW × (touches − 1)) — prominence-led, repeat-touch bonus.
+    _used = array.new_bool(array.size(zP), false)
+    _drawn = 0
+    _go = array.size(zP) > 0
+    while _go
+        _best = -1
+        _bestSc = -1.0
+        for _i = 0 to array.size(zP) - 1
+            if not array.get(_used, _i)
+                _ti = array.get(zT, _i)
+                _yrOK = scope == "All history" or (scope == "YTD" and array.get(zYR, _i) == year) or (scope == "Last N bars" and array.get(zLB, _i) >= last_bar_index - lookbackBars)
+                if _ti >= minTouch and _yrOK
+                    _pi = array.get(zP, _i)
+                    _inBand = not nearOnly or math.abs(_pi - close) / close * 100.0 <= bandPct
+                    _sc = array.get(zPr, _i) * (1.0 + touchW * (_ti - 1))
+                    if _inBand and _sc > _bestSc
+                        _bestSc := _sc
+                        _best := _i
+        if _best == -1 or _drawn >= maxLevels
+            _go := false
+        else
+            array.set(_used, _best, true)
+            _p  = array.get(zP, _best)
+            _t  = array.get(zT, _best)
+            _fb = array.get(zFB, _best)
+            _isSup = close >= _p
+            _col = _isSup ? colSup : colRes
+            _w = math.min(maxW, 1 + (_t - 1))   // thicker with more touches
+            _xL = fromOrigin ? _fb : bar_index - lineLen
+            _xR = bar_index + rightPad
+            _ex = extendR ? extend.right : extend.none
+            array.push(srL, line.new(_xL, _p, _xR, _p, color = _col, width = _w, style = f_lnStyle(srStyle), extend = _ex))
+            if showTags
+                array.push(srLb, label.new(_xR, _p, str.tostring(_t) + "× " + (_isSup ? "S " : "R ") + str.tostring(_p, format.mintick), style = label.style_label_left, color = _col, textcolor = color.white, size = f_lblSize(tagSize)))
+            _drawn += 1
