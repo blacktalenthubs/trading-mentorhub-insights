@@ -1,0 +1,93 @@
+//@version=5
+// Fib · YTD Low → ATH — a Fibonacci retracement anchored between the LOWEST LOW since
+// Jan 1 (the YTD swing low, 100%) and the ALL-TIME HIGH (0%). The levels in between
+// (23.6 / 38.2 / 50 / 61.8 / 78.6%) mark where a pullback from the ATH would find the
+// classic retracement supports; 50% and 61.8% are drawn one step thicker as the key band.
+// Optional 127.2 / 161.8% extensions project below the YTD low for a breakdown target.
+//
+// Anchors are tracked on the CHART's own bars, so load it on a DAILY (or weekly) chart to
+// get the true all-time high — on a short intraday chart the ATH is bounded by loaded history.
+indicator("Fib · YTD Low → ATH", "Fib YTD→ATH", overlay = true, max_lines_count = 100, max_labels_count = 100)
+
+gF = "Fibonacci (YTD swing low → all-time high)"
+showFib  = input.bool(true, "Show Fibonacci", group = gF)
+fibW     = input.int(1, "Line width", minval = 1, maxval = 5, group = gF)
+fibStyle = input.string("solid", "Line style", options = ["solid", "dashed", "dotted"], group = gF)
+extendR  = input.bool(true, "Extend levels to the right edge", group = gF)
+rightPad = input.int(12, "Right padding (bars)", minval = 0, maxval = 120, group = gF)
+showLeg  = input.bool(true, "Draw the low→high leg", group = gF)
+showExt  = input.bool(false, "Show extensions (127.2% / 161.8% below the low)", group = gF)
+tagSize  = input.string("small", "Tag size", options = ["tiny", "small", "normal", "large"], group = gF)
+cHi  = input.color(#E53935, "0% (ATH)", group = gF)
+cKey = input.color(#FB8C00, "50% / 61.8% (key)", group = gF)
+cMid = input.color(#9E9E9E, "mid levels", group = gF)
+cLo  = input.color(#00C853, "100% (YTD low)", group = gF)
+showPocket = input.bool(true, "Shade the 50–61.8% golden pocket", group = gF, tooltip = "Fills the band between the 50% and 61.8% retracements — the most-watched reversal zone — so the decision area stands out.")
+pocketCol  = input.color(color.new(#FB8C00, 85), "Golden-pocket fill", group = gF)
+
+f_lblSize(s) => s == "tiny" ? size.tiny : s == "small" ? size.small : s == "large" ? size.large : size.normal
+f_lnStyle(s) => s == "dashed" ? line.style_dashed : s == "dotted" ? line.style_dotted : line.style_solid
+
+// Running all-time high (+ its bar) and the lowest low since Jan 1 (+ its bar), on chart bars.
+var float ath       = na
+var int   athBar    = na
+var float ytdLow    = na
+var int   ytdLowBar = na
+if na(ath) or high > ath
+    ath := high
+    athBar := bar_index
+if na(ytdLow) or year != year[1]
+    ytdLow := low
+    ytdLowBar := bar_index
+else if low < ytdLow
+    ytdLow := low
+    ytdLowBar := bar_index
+
+var line[]  fibL  = array.new_line()
+var label[] fibLb = array.new_label()
+
+if barstate.islast and showFib
+    if array.size(fibL) > 0
+        for _i = 0 to array.size(fibL) - 1
+            line.delete(array.get(fibL, _i))
+    if array.size(fibLb) > 0
+        for _i = 0 to array.size(fibLb) - 1
+            label.delete(array.get(fibLb, _i))
+    array.clear(fibL)
+    array.clear(fibLb)
+
+    if not na(ath) and not na(ytdLow) and ath > ytdLow
+        _rng = ath - ytdLow
+        _xL  = math.min(athBar, ytdLowBar)
+        _xR  = bar_index + rightPad
+        _ex  = extendR ? extend.right : extend.none
+        // the measured leg from the YTD low up to the ATH (dotted guide)
+        if showLeg
+            array.push(fibL, line.new(ytdLowBar, ytdLow, athBar, ath, color = color.new(color.gray, 40), width = 1, style = line.style_dotted))
+        // retracement levels: price = ATH − range × ratio (0% at ATH, 100% at YTD low)
+        line _l50  = na
+        line _l618 = na
+        rs = array.from(0.0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0)
+        for _i = 0 to array.size(rs) - 1
+            _r = array.get(rs, _i)
+            _p = ath - _rng * _r
+            _c = _r == 0.0 ? cHi : _r == 1.0 ? cLo : (_r == 0.5 or _r == 0.618) ? cKey : cMid
+            _w = (_r == 0.5 or _r == 0.618) ? fibW + 1 : fibW
+            _ln = line.new(_xL, _p, _xR, _p, color = _c, width = _w, style = f_lnStyle(fibStyle), extend = _ex)
+            array.push(fibL, _ln)
+            if _r == 0.5
+                _l50 := _ln
+            if _r == 0.618
+                _l618 := _ln
+            array.push(fibLb, label.new(_xR, _p, str.tostring(_r * 100, "0.0") + "%  " + str.tostring(_p, format.mintick), style = label.style_label_left, color = _c, textcolor = color.white, size = f_lblSize(tagSize)))
+        // shade the 50–61.8% golden pocket (auto-removed when its lines are redrawn next bar)
+        if showPocket and not na(_l50) and not na(_l618)
+            linefill.new(_l50, _l618, pocketCol)
+        // extensions below the YTD low (breakdown targets)
+        if showExt
+            es = array.from(1.272, 1.618)
+            for _i = 0 to array.size(es) - 1
+                _r = array.get(es, _i)
+                _p = ath - _rng * _r
+                array.push(fibL, line.new(_xL, _p, _xR, _p, color = cLo, width = fibW, style = line.style_dashed, extend = _ex))
+                array.push(fibLb, label.new(_xR, _p, str.tostring(_r * 100, "0.0") + "%  " + str.tostring(_p, format.mintick), style = label.style_label_left, color = cLo, textcolor = color.white, size = f_lblSize(tagSize)))
