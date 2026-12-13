@@ -1,14 +1,20 @@
-// Session Hi/Lo — most recent NY-pm, Asia, London high & low
-// v2026.12.07.1
-// Draws the high and low of the most recently COMPLETED NY-pm, Asia, and London
-// sessions as horizontal levels. No relay, no sweeps — just the three sets of levels.
-// Each level freezes when its session ends and holds until that session prints again.
-// Windows are inputs — set them to match your KillZones (and the right timezone).
+// Session Hi/Lo — most recent NY-pm, Asia, London high & low (+ confluence + sweeps)
+// v2026.12.07.3
+// Levels: high & low of the most recently COMPLETED NY-pm, Asia, and London sessions.
+// TIMEFRAME-INDEPENDENT: session extremes are computed on a fixed resolution (default
+//   15m) via request.security, so a level is the SAME number on a 1h, 15m or 5m chart.
+//   (On the chart bars directly, a coarse candle straddles the session edge and pulls
+//    in out-of-window highs/lows — which is why London L moved between 1h and 15m.)
+// Confluence: levels within a tolerance are merged into one line/tag.
+// Sweeps: a candle that pokes THROUGH a level and closes back the other side
+//   (wick above + close below = ▼ ; wick below + close above = ▲). Needs a 15m-or-lower
+//   chart so each candle is a real 15m (or finer) bar.
 //@version=6
-indicator("Session Hi/Lo · NY-pm/Asia/London", "sess-hilo", overlay = true, max_lines_count = 20, max_labels_count = 20)
+indicator("Session Hi/Lo · NY-pm/Asia/London", "sess-hilo", overlay = true, max_lines_count = 50, max_labels_count = 500)
 
 // ── Session windows (edit to match your killzones) ──────────────────────────
 tz     = input.string("America/New_York", "Session timezone", group = "Sessions")
+secTF  = input.timeframe("15", "Level resolution (sessions measured here)", group = "Sessions")
 sNyPm  = input.session("1230-1600", "NY-pm window", group = "Sessions")
 sAsia  = input.session("1800-0300", "Asia window",  group = "Sessions")
 sLon   = input.session("0300-0930", "London window", group = "Sessions")
@@ -18,60 +24,135 @@ showLabels  = input.bool(true, "Show labels", group = "Display")
 extendLeft  = input.bool(true, "Extend levels to the left", group = "Display")
 labelOff    = input.int(15, "Tag offset (bars to the right)", minval = 0, group = "Display")
 lineWidth   = input.int(1, "Line width", minval = 1, maxval = 4, group = "Display")
-
 cNyPm = input.color(color.orange,  "NY-pm color", group = "Display")
 cAsia = input.color(color.aqua,    "Asia color",  group = "Display")
 cLon  = input.color(color.fuchsia, "London color", group = "Display")
 
-// ── One self-contained tracker+drawer per session (per-call-site var state) ──
-f_sess(string sess, string name, color col) =>
+// ── Confluence ────────────────────────────────────────────────────────────────
+confOn  = input.bool(true, "Merge levels in confluence", group = "Confluence")
+confPct = input.float(0.08, "  …within this % of price", minval = 0.0, step = 0.01, group = "Confluence")
+cMerge  = input.color(color.gray, "Merged (confluence) color", group = "Confluence")
+
+// ── Sweeps ──────────────────────────────────────────────────────────────────
+showSweeps = input.bool(true, "Mark sweeps (poke through + close back)", group = "Sweeps")
+cBear = input.color(color.red,  "Sweep ▼ (closed back below)", group = "Sweeps")
+cBull = input.color(color.lime, "Sweep ▲ (closed back above)", group = "Sweeps")
+
+// ── Per-session tracker — most-recent COMPLETED H/L, run on secTF bars ───────
+f_track(string sess) =>
     var float formH = na
     var float formL = na
     var float lastH = na
     var float lastL = na
-    var int   frBar = na
-    var line  lnH = na
-    var line  lnL = na
-    var label lbH = na
-    var label lbL = na
-
-    bool inS = not na(time(timeframe.period, sess, tz))
+    bool inS = not na(time(secTF, sess, tz))
     if inS
         formH := na(formH) ? high : math.max(formH, high)
         formL := na(formL) ? low  : math.min(formL, low)
     else if not na(formH)
-        // session just ended -> freeze it as the most recent completed one
         lastH := formH
         lastL := formL
-        frBar := bar_index
         formH := na
         formL := na
+    [lastH, lastL]
 
-    if not na(lastH)
-        exv = extendLeft ? extend.left : extend.none
-        int rx = bar_index + labelOff   // tag anchor, out in the right-hand blank space
-        if na(lnH)
-            lnH := line.new(frBar, lastH, rx, lastH, color = col, width = lineWidth, extend = exv)
-            lnL := line.new(frBar, lastL, rx, lastL, color = col, width = lineWidth, extend = exv)
-        else
-            line.set_xy1(lnH, frBar, lastH), line.set_xy2(lnH, rx, lastH), line.set_extend(lnH, exv), line.set_color(lnH, col), line.set_width(lnH, lineWidth)
-            line.set_xy1(lnL, frBar, lastL), line.set_xy2(lnL, rx, lastL), line.set_extend(lnL, exv), line.set_color(lnL, col), line.set_width(lnL, lineWidth)
-        if showLabels
-            string tH = name + " H " + str.tostring(lastH, format.mintick)
-            string tL = name + " L " + str.tostring(lastL, format.mintick)
-            if na(lbH)
-                lbH := label.new(rx, lastH, tH, style = label.style_label_left, color = color.new(col, 88), textcolor = col, size = size.small)
-                lbL := label.new(rx, lastL, tL, style = label.style_label_left, color = color.new(col, 88), textcolor = col, size = size.small)
+// Computed on the fixed secTF, so identical on any chart timeframe
+[nyH, nyL] = request.security(syminfo.tickerid, secTF, f_track(sNyPm), lookahead = barmerge.lookahead_off)
+[asH, asL] = request.security(syminfo.tickerid, secTF, f_track(sAsia), lookahead = barmerge.lookahead_off)
+[loH, loL] = request.security(syminfo.tickerid, secTF, f_track(sLon),  lookahead = barmerge.lookahead_off)
+
+// The six live levels, rebuilt every bar (so sweep tests use the state AT that bar)
+pPrc = array.from(nyH,      nyL,      asH,      asL,      loH,        loL)
+pNm  = array.from("NY-pm H","NY-pm L","Asia H", "Asia L", "London H", "London L")
+pCl  = array.from(cNyPm,    cNyPm,    cAsia,    cAsia,    cLon,       cLon)
+
+// ── Sweeps: per bar, on 15m-or-finer charts, test each live level ────────────
+bool tfOk = timeframe.in_seconds() <= 900
+if showSweeps and tfOk
+    dB = array.new_float()   // prices already marked bearish this bar (dedupe confluence)
+    dU = array.new_float()   // prices already marked bullish this bar
+    for i = 0 to 5
+        float lv = array.get(pPrc, i)
+        if not na(lv)
+            float tol = lv * confPct / 100.0
+            bool bear = high > lv and close < lv     // poked above, closed back below
+            bool bull = low  < lv and close > lv     // poked below, closed back above
+            if bear
+                bool dup = false
+                if array.size(dB) > 0
+                    for j = 0 to array.size(dB) - 1
+                        if math.abs(array.get(dB, j) - lv) <= tol
+                            dup := true
+                if not dup
+                    array.push(dB, lv)
+                    label.new(bar_index, high, "▼", style = label.style_label_down, color = color.new(cBear, 0), textcolor = color.white, size = size.tiny)
+            if bull
+                bool dup2 = false
+                if array.size(dU) > 0
+                    for j = 0 to array.size(dU) - 1
+                        if math.abs(array.get(dU, j) - lv) <= tol
+                            dup2 := true
+                if not dup2
+                    array.push(dU, lv)
+                    label.new(bar_index, low, "▲", style = label.style_label_up, color = color.new(cBull, 0), textcolor = color.white, size = size.tiny)
+
+// ── Confluence-merged display (rebuilt on the last bar) ──────────────────────
+var line[]  dispLn  = array.new_line()
+var label[] dispLb  = array.new_label()
+
+if barstate.islast
+    if array.size(dispLn) > 0
+        for i = 0 to array.size(dispLn) - 1
+            line.delete(array.get(dispLn, i))
+    array.clear(dispLn)
+    if array.size(dispLb) > 0
+        for i = 0 to array.size(dispLb) - 1
+            label.delete(array.get(dispLb, i))
+    array.clear(dispLb)
+
+    // greedy clustering (6 items)
+    cP = array.new_float()    // cluster mean price
+    cN = array.new_string()   // joined names
+    cC = array.new_color()    // color (mixed -> cMerge)
+    cK = array.new_int()      // count in cluster
+    cX = array.new_bool()     // mixed-color flag
+
+    for i = 0 to 5
+        float p = array.get(pPrc, i)
+        if not na(p)
+            int found = -1
+            if confOn and array.size(cP) > 0
+                for j = 0 to array.size(cP) - 1
+                    if math.abs(array.get(cP, j) - p) <= p * confPct / 100.0
+                        found := j
+            if found >= 0
+                int   k    = array.get(cK, found)
+                float mean = (array.get(cP, found) * k + p) / (k + 1)
+                array.set(cP, found, mean)
+                array.set(cN, found, array.get(cN, found) + " + " + array.get(pNm, i))
+                array.set(cK, found, k + 1)
+                if array.get(cC, found) != array.get(pCl, i)
+                    array.set(cX, found, true)
             else
-                label.set_xy(lbH, rx, lastH), label.set_text(lbH, tH)
-                label.set_xy(lbL, rx, lastL), label.set_text(lbL, tL)
-    0  // explicit, consistent return (side-effect function)
+                array.push(cP, p)
+                array.push(cN, array.get(pNm, i))
+                array.push(cC, array.get(pCl, i))
+                array.push(cK, 1)
+                array.push(cX, false)
 
-f_sess(sNyPm, "NY-pm",  cNyPm)
-f_sess(sAsia, "Asia",   cAsia)
-f_sess(sLon,  "London", cLon)
+    exv = extendLeft ? extend.left : extend.none
+    int rx = bar_index + labelOff
+    if array.size(cP) > 0
+        for j = 0 to array.size(cP) - 1
+            float pr = array.get(cP, j)
+            color co = array.get(cX, j) ? cMerge : array.get(cC, j)
+            line ln = line.new(bar_index, pr, rx, pr, color = co, width = lineWidth, extend = exv)
+            array.push(dispLn, ln)
+            if showLabels
+                string tx = array.get(cN, j) + " " + str.tostring(pr, format.mintick)
+                label lb = label.new(rx, pr, tx, style = label.style_label_left, color = color.new(co, 88), textcolor = co, size = size.small)
+                array.push(dispLb, lb)
 
-// ── Coarse-timeframe warning ─────────────────────────────────────────────────
+// ── Sweep-timeframe note ─────────────────────────────────────────────────────
 var table hud = table.new(position.top_right, 1, 1, border_width = 1)
-if barstate.islast and timeframe.in_seconds() > 900
-    table.cell(hud, 0, 0, "⚠ USE A 15m OR LOWER CHART — sessions resolve from chart bars", text_color = color.white, bgcolor = color.new(color.orange, 10), text_size = size.small)
+if barstate.islast and showSweeps and not tfOk
+    table.cell(hud, 0, 0, "⚠ SWEEPS NEED A 15m OR LOWER CHART (levels are already timeframe-independent)", text_color = color.white, bgcolor = color.new(color.orange, 10), text_size = size.small)
