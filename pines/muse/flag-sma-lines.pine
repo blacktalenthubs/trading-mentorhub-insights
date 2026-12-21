@@ -1,4 +1,9 @@
-// Flag SMA Lines — v2026.12.21.2
+// Flag SMA Lines — v2026.12.21.3
+// v2026.12.21.3: a merged (confluence) tag now anchors on the member line
+// NEAREST PRICE — the prior-week-levels-5w house pattern — instead of the
+// cluster's centre, so the tag always sits ON one of its lines instead of
+// floating in the space between them (Victor's SPY screenshot, 2026-12-21:
+// "why is tags floating away from the levels").
 // v2026.12.21.2: prior WEEK and prior MONTH high / low / close added (Victor,
 // 2026-12-21) — PWH / PWL / PW Close and PMH / PML / PM Close, settled values
 // from the last completed week / month, drawn in the same flat-line + tag
@@ -16,7 +21,7 @@
 // Lock them to the Daily or the Weekly: set "Lock timeframe" to D or W.
 // Uncheck the lock and the lines follow the chart timeframe instead.
 //@version=5
-indicator("Flag SMA Lines v2026.12.21.2", overlay=true, max_bars_back=500, max_lines_count=20, max_labels_count=20)
+indicator("Flag SMA Lines v2026.12.21.3", overlay=true, max_bars_back=500, max_lines_count=20, max_labels_count=20)
 
 // ── Lock ──
 gLk = "Lock"
@@ -129,8 +134,8 @@ if barstate.islast
             array.push(_smaLn, line.new(_xL, _v, _x2, _v, color = _c, width = 3, style = _sty, extend = flatFull ? extend.left : extend.none))
     // 2) value tags — in their OWN column to the right. CONFLUENCE: lines whose values sit
     //    within confPct of the cluster's lowest line share ONE combined tag naming all of
-    //    them (value shown as the cluster's low-high range, tag anchored at the cluster's
-    //    centre) instead of tags covering each other. Single lines keep the classic tag
+    //    them (value shown as the cluster's low-high range, tag anchored on the member
+    //    line nearest price) instead of tags covering each other. Single lines keep the classic tag
     //    (SMA name + slope arrow + value). Lines always stay on their TRUE value; distinct
     //    tags nudge apart vertically by flatTagGap so they never stack.
     if flatTag
@@ -159,6 +164,8 @@ if barstate.islast
                 _txt  = array.get(_tn, _p0)
                 _col  = array.get(_tc, _p0)
                 _arrT = array.get(_ta, _p0)
+                float _near  = _base                       // the member line nearest price — the merged tag anchors on it
+                float _nearD = math.abs(_base - close)
                 int _m = _k + 1
                 while _m < array.size(_ord)
                     _pm = array.get(_ord, _m)
@@ -167,11 +174,14 @@ if barstate.islast
                         _txt  := _txt + " + " + array.get(_tn, _pm)
                         _hi   := _vm
                         _arrT := ""
+                        if math.abs(_vm - close) < _nearD
+                            _near  := _vm
+                            _nearD := math.abs(_vm - close)
                         _m    += 1
                     else
                         break
                 _valTxt = _hi > _base ? str.tostring(_base, format.mintick) + "-" + str.tostring(_hi, format.mintick) : str.tostring(_base, format.mintick)
-                _ly = _hi > _base ? (_base + _hi) / 2 : _base   // a merged tag sits at its cluster's CENTRE, so every member line is near its tag
+                _ly = _near   // a merged tag sits ON its member line nearest price (the prior-week-levels-5w house pattern), never floating between lines
                 if flatTagGap > 0 and not na(_lastY) and _ly < _lastY + _gap
                     _ly := _lastY + _gap
                 _lastY := _ly
