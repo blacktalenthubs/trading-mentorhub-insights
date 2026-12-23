@@ -1,24 +1,36 @@
 //@version=6
-// ORB 30 v2026.12.15.1 — version is in the indicator title too: if the
+// ORB v2026.12.23.1 — version is in the indicator title too: if the
 // chart legend does not show this exact version, the chart is running
 // an older copy.
+// v2026.12.23.1: SELECTABLE ORB WINDOW (Victor, 2026-12-23 — "orb can
+//   be 5min/15/30/1h, i should be able to change it in settings. with
+//   a midpoint"). New setting "ORB window (minutes)": 5 / 15 / 30 / 60.
+//   The range is the session's first N minutes from the 09:30 ET open
+//   and locks when the window ends (09:35 / 09:45 / 10:00 / 10:30 ET).
+//   ORB MID — (HIGH + LOW)/2, the stop line — is drawn dashed as
+//   before. Everything else is the same machine as v2026.12.16.1.
+// v2026.12.16.1: 15-MINUTE ORB (Victor, 2026-12-16 — "Change it to
+//   15mins orb", live the same day). One change from v2026.12.15.1:
+//   the range is now the session's first 15 minutes and locks at
+//   09:45 ET; everything else is the same machine.
 // v2026.12.15.1: FIRST BUILD (Victor, 2026-12-15) — the chart twin of
 //   the ORB lane built the same day, so the same rules can be eyeballed
 //   on the chart. Built for a 5-MINUTE chart: every judgement below is
 //   a completed 5-minute close, on the chart's own bars, regular
 //   session only, all times America/New_York.
-//   • ORB: the regular session's first 30 minutes (09:30–10:00 ET)
-//     set ORB HIGH and ORB LOW. At 10:00 ET the lines LOCK for the
-//     rest of the session — they do not move. ORB MID, (HIGH + LOW)/2,
-//     is drawn dashed between them.
+//   • ORB: the regular session's first N minutes (the window setting)
+//     set ORB HIGH and ORB LOW. When the window ends the lines LOCK
+//     for the rest of the session — they do not move. ORB MID,
+//     (HIGH + LOW)/2, is drawn dashed between them.
 //   • VWAP: the regular-session VWAP from the 09:30 open (the AVWAP
 //     scripts' sum pattern), drawn as its own line with a tag.
 //     Toggle in the settings.
 //   • SIGNALS, judged on completed bars only (no repaint), starting
-//     with the first bar after 10:00 ET: a close above ORB HIGH with
-//     that close also above VWAP is a LONG; a close below ORB LOW
-//     with that close also below VWAP is a SHORT. The marker names
-//     the side and the entry price — the confirming close itself.
+//     with the first bar after the window ends: a close above ORB
+//     HIGH with that close also above VWAP is a LONG; a close below
+//     ORB LOW with that close also below VWAP is a SHORT. The marker
+//     names the side and the entry price — the confirming close
+//     itself.
 //   • STOP = ORB MID: a live LONG stops on a completed close below
 //     MID, a live SHORT on a completed close above MID, marked
 //     "STOP — mid lost". After a stop, the next qualifying close
@@ -27,13 +39,16 @@
 //     State resets each new regular session.
 //   • Markers only — no alerts. The lane sends the real cards; this
 //     script is the same rules for the chart.
-//   Walk-through check (SPY, Dec 15 2026, 5m): the 09:30–10:00 ET
-//   bars set ORB 697.52–701.89, MID 699.70. The first bar after
-//   10:00 ET closes at 697.51 — below ORB LOW and below the session
-//   VWAP — so SHORT 697.51 marks there, and no later completed close
-//   that day goes above 699.70, so it is never stopped. That is the
-//   lane's Dec 15 SPY signal to the cent.
-indicator("ORB 30 · v2026.12.15.1", shorttitle = "ORB 30", overlay = true, max_lines_count = 500, max_labels_count = 500)
+//   Walk-through check (SPY, Dec 15 2026, 5m, 15-min window): the
+//   09:30–09:45 ET bars set ORB 699.63–701.89, MID 700.76. The first
+//   bar after 09:45 ET closes at 698.75 — below ORB LOW and below
+//   the session VWAP — so SHORT 698.75 marks there, and no later
+//   completed close that day goes above 700.76, so it is never
+//   stopped. That is the lane's Dec 15 SPY signal to the cent.
+indicator("ORB · v2026.12.23.1", shorttitle = "ORB", overlay = true, max_lines_count = 500, max_labels_count = 500)
+
+gO = "ORB"
+orbMins = input.int(15, "ORB window (minutes)", options = [5, 15, 30, 60], group = gO, tooltip = "The opening range is the session's first N minutes from the 09:30 ET open. 5 = locks 09:35, 15 = 09:45, 30 = 10:00, 60 = 10:30 ET.")
 
 gL = "Lines"
 widthLn  = input.int(2, "Line width", minval = 1, maxval = 10, group = gL)
@@ -54,7 +69,8 @@ f_tagsize(string s) => s == "Tiny" ? size.tiny : s == "Small" ? size.small : s =
 
 // ── Session clock — the f_daySet minutes-of-day pattern, ET ──────
 int mo = hour(time, "America/New_York") * 60 + minute(time, "America/New_York")
-bool inOrb = mo >= 570 and mo < 600        // 09:30–10:00 ET
+int orbEnd = 570 + orbMins                 // 09:30 ET + the window
+bool inOrb = mo >= 570 and mo < orbEnd     // the opening-range window
 bool inRth = mo >= 570 and mo < 960        // 09:30–16:00 ET
 int dayKey = year(time, "America/New_York") * 10000 + month(time, "America/New_York") * 100 + dayofmonth(time, "America/New_York")
 
@@ -89,7 +105,7 @@ if inRth and (na(sessDay) or sessDay != dayKey)
     liveDir  := 0
     sigCount := 0
 
-// ── Build the range inside the window, lock it at 10:00 ET ───────
+// ── Build the range inside the window, lock it at the window end ─
 if inOrb
     runH := na(runH) ? high : math.max(runH, high)
     runL := na(runL) ? low : math.min(runL, low)
@@ -113,8 +129,9 @@ if inRth and nRth > 0
 plot(showVwap ? vwapVal : na, "VWAP", color = c_vwap, linewidth = 2)
 
 // ── Signals — completed bars only, from the first bar after
-//    10:00 ET. Stop is checked before entries, and a stop bar never
-//    also enters: after a stop, the NEXT qualifying close is #2. ──
+//    the window ends. Stop is checked before entries, and a stop
+//    bar never also enters: after a stop, the NEXT qualifying
+//    close is #2. ──────────────────────────────────────────────────
 if barstate.isconfirmed and locked and inRth and not inOrb and not na(vwapVal) and not na(orbM)
     if liveDir == 1 and close < orbM
         liveDir := 0
@@ -145,7 +162,9 @@ if barstate.islast and locked and not na(lockY)
         for i = 0 to array.size(_lb) - 1
             label.delete(array.get(_lb, i))
         array.clear(_lb)
-    int tStart = timestamp("America/New_York", lockY, lockMo, lockD, 10, 0)
+    int lockH = int(math.floor(orbEnd / 60.0))
+    int lockMin = orbEnd - lockH * 60
+    int tStart = timestamp("America/New_York", lockY, lockMo, lockD, lockH, lockMin)
     int tEnd = timestamp("America/New_York", lockY, lockMo, lockD, 16, 0) + extend_h * 3600 * 1000
     array.push(_ln, line.new(tStart, orbH, tEnd, orbH, xloc = xloc.bar_time, color = c_orb, width = widthLn))
     array.push(_lb, label.new(tEnd, orbH, "ORB HIGH " + str.tostring(orbH, format.mintick), xloc = xloc.bar_time, style = label.style_label_up, color = c_orb, textcolor = f_txtcol(c_orb), size = f_tagsize(tagSize)))
@@ -161,15 +180,18 @@ bool is5m = timeframe.isminutes and timeframe.multiplier == 5
 string stateTxt = "No signal yet"
 if locked and not na(orbM)
     stateTxt := liveDir == 1 ? "LONG live — stop is a close below MID " + str.tostring(orbM, format.mintick) : liveDir == -1 ? "SHORT live — stop is a close above MID " + str.tostring(orbM, format.mintick) : sigCount == 1 ? "Stopped out — one signal left" : sigCount >= 2 ? "Done for today" : "No signal yet"
-var table hud = table.new(position.top_right, 2, 6, bgcolor = color.new(color.black, 85), border_width = 1)
+var table hud = table.new(position.top_right, 2, 7, bgcolor = color.new(color.black, 85), border_width = 1)
 if barstate.islast
     if showHud
-        table.clear(hud, 0, 0, 1, 5)
+        table.clear(hud, 0, 0, 1, 6)
         int r = 0
         if not is5m
             table.cell(hud, 0, r, "Note", text_color = color.white, text_size = size.small)
             table.cell(hud, 1, r, "Built for a 5-minute chart", text_color = color.white, text_size = size.small)
             r += 1
+        table.cell(hud, 0, r, "ORB window", text_color = color.white, text_size = size.small)
+        table.cell(hud, 1, r, str.tostring(orbMins) + " min", text_color = color.white, text_size = size.small)
+        r += 1
         table.cell(hud, 0, r, "ORB HIGH", text_color = color.white, text_size = size.small)
         table.cell(hud, 1, r, na(orbH) ? "—" : str.tostring(orbH, format.mintick), text_color = color.white, text_size = size.small)
         r += 1
@@ -182,4 +204,4 @@ if barstate.islast
         table.cell(hud, 0, r, "State", text_color = color.white, text_size = size.small)
         table.cell(hud, 1, r, stateTxt, text_color = color.white, text_size = size.small)
     else
-        table.clear(hud, 0, 0, 1, 5)
+        table.clear(hud, 0, 0, 1, 6)
