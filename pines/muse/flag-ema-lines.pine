@@ -1,0 +1,147 @@
+// Flag EMA Lines — v2026.12.23.1
+// v2026.12.23.1: first version (Victor, 2026-12-23) — the EMA twin of Flag
+// SMA Lines: the 8 / 21 / 50 / 100 / 200 / 250 EMAs drawn as FLAT HORIZONTAL
+// lines at their locked value (the last completed bar on the lock
+// timeframe), extended across the chart, with a right-side value tag.
+// EMA lines only — no prior week / month levels in this one.
+// Lock them to the Daily or the Weekly: set "Lock timeframe" to D or W.
+// Uncheck the lock and the lines follow the chart timeframe instead.
+//@version=5
+indicator("Flag EMA Lines v2026.12.23.1", overlay=true, max_bars_back=500, max_lines_count=20, max_labels_count=20)
+
+// ── Lock ──
+gLk = "Lock"
+emaLock = input.bool(true, "Lock EMAs to a timeframe (UNCHECK = follow chart / unlock)", group=gLk)
+emaTf   = input.timeframe("D", "…lock timeframe — D = daily, W = weekly", group=gLk)
+
+// ── EMAs 8 / 21 / 50 / 100 / 200 / 250 ──
+gE = "EMAs (8 / 21 / 50 / 100 / 200 / 250)"
+showE8   = input.bool(true, "8 EMA",   inline="e",  group=gE)
+showE21  = input.bool(true, "21 EMA",  inline="e",  group=gE)
+showE50  = input.bool(true, "50 EMA",  inline="e",  group=gE)
+showE100 = input.bool(true, "100 EMA", inline="e2", group=gE)
+showE200 = input.bool(true, "200 EMA", inline="e2", group=gE)
+showE250 = input.bool(true, "250 EMA", inline="e2", group=gE)
+colE8    = input.color(#4CAF50,  "8",   inline="ec", group=gE)   // green (his 8)
+colE21   = input.color(#9C27B0,  "21",  inline="ec", group=gE)   // purple (his 20/21)
+colE50   = input.color(#FFEB3B,  "50",  inline="ec", group=gE)   // yellow (his 50)
+colE100  = input.color(#808080,  "100", inline="ec", group=gE)   // gray
+colE200  = input.color(#FF0000,  "200", inline="ec", group=gE)   // red (his 200)
+colE250  = input.color(#795548,  "250", inline="ec", group=gE)   // brown
+
+// ── Flat line drawing (same inputs as the Flag SMA Lines) ──
+gFlat      = "Flat EMA lines"
+flatLen    = input.int(120, "Line length (bars back)", minval = 10, maxval = 500, group = gFlat)
+flatFull   = input.bool(true, "Extend across the whole chart", group = gFlat, tooltip = "ON = each line runs edge-to-edge; OFF = only the fixed bars-back length.")
+flatTag    = input.bool(true, "Show value tags", group = gFlat, tooltip = "The right-side EMA name + value label. Uncheck to keep just the lines.")
+flatTagOff = input.int(16, "Tag column offset (bars right)", minval = 0, maxval = 120, group = gFlat, tooltip = "Push the EMA value tags into their own column to the right, so they don't stack on the price axis.")
+flatTagGap = input.float(0.35, "De-overlap tags within (%)", minval = 0.0, maxval = 2.0, step = 0.05, group = gFlat, tooltip = "When two EMA tags sit closer than this % of price, nudge them apart vertically so both read. The LINE stays on its true value.") / 100.0
+confPct    = input.float(0.5, "Confluence: merge tags within (%)", minval = 0.0, maxval = 2.0, step = 0.05, group = gFlat, tooltip = "Flat lines whose values sit within this % of each other are a CONFLUENCE: they share ONE combined tag naming all of them (e.g. 'EMA 21 + EMA 50  344.92-346.88') instead of tags covering each other. Membership is measured from the cluster's lowest line. 0 = never merge; tags then only nudge apart.") / 100.0
+proxPct    = input.float(0.0, "Proximity: show lines within (%) of price", minval = 0.0, maxval = 50.0, step = 0.5, group = gFlat, tooltip = "0 = show every line. Above 0, flat lines farther than this % from the current price are NOT drawn — a far-away line (e.g. the 200 EMA in a strong uptrend) otherwise stretches the chart's price scale and compresses the candles. A hidden line returns on its own when price moves back within range.") / 100.0
+slopeN     = input.int(3, "Slope lookback (bars, on lock TF)", minval=1, maxval=50, group=gFlat, tooltip="The rising/falling arrow on each EMA tag compares the EMA now vs this many bars ago on the locked timeframe.")
+
+// Locked EMA fetch — settled [1] + lookahead_on = the last COMPLETED bar on the
+// lock timeframe, non-repainting, same value on any chart TF.
+f_ema(simple int len) =>
+    emaLock ? request.security(syminfo.tickerid, emaTf, ta.ema(close, len)[1], lookahead=barmerge.lookahead_on) : ta.ema(close, len)
+f_emaSlope(simple int len) =>
+    emaLock ? request.security(syminfo.tickerid, emaTf, ta.ema(close, len)[1] - ta.ema(close, len)[1 + slopeN], lookahead=barmerge.lookahead_on) : (ta.ema(close, len) - ta.ema(close, len)[slopeN])
+
+ema8v   = f_ema(8)
+ema21v  = f_ema(21)
+ema50v  = f_ema(50)
+ema100v = f_ema(100)
+ema200v = f_ema(200)
+ema250v = f_ema(250)
+slp8    = f_emaSlope(8)
+slp21   = f_emaSlope(21)
+slp50   = f_emaSlope(50)
+slp100  = f_emaSlope(100)
+slp200  = f_emaSlope(200)
+slp250  = f_emaSlope(250)
+
+// Proximity gate for the flat lines: drawn (and tagged) only when within proxPct of price.
+f_near(float v) => proxPct <= 0 or (close > 0 and not na(v) and math.abs(v / close - 1) <= proxPct)
+f_txtcol(color c) => (color.r(c) * 0.299 + color.g(c) * 0.587 + color.b(c) * 0.114) > 150 ? color.black : color.white
+
+var line[]  _emaLn = array.new_line()
+var label[] _emaLb = array.new_label()
+if barstate.islast
+    if array.size(_emaLn) > 0
+        for _i = 0 to array.size(_emaLn) - 1
+            line.delete(array.get(_emaLn, _i))
+        array.clear(_emaLn)
+    if array.size(_emaLb) > 0
+        for _i = 0 to array.size(_emaLb) - 1
+            label.delete(array.get(_emaLb, _i))
+        array.clear(_emaLb)
+    _ev = array.from(ema8v, ema21v, ema50v, ema100v, ema200v, ema250v)
+    _es = array.from(showE8, showE21, showE50, showE100, showE200, showE250)
+    _ec = array.from(colE8, colE21, colE50, colE100, colE200, colE250)
+    _en = array.from("EMA 8", "EMA 21", "EMA 50", "EMA 100", "EMA 200", "EMA 250")
+    _el = array.from(slp8, slp21, slp50, slp100, slp200, slp250)   // slope sign → ▲ rising / ▼ falling
+    _xL = bar_index - flatLen
+    _xR = bar_index + 6
+    _x2 = flatTag ? _xR + flatTagOff : _xR   // reach the tag column so the line connects to its label
+    // 1) lines — always on their TRUE value
+    for _i = 0 to 5
+        _v = array.get(_ev, _i)
+        if array.get(_es, _i) and not na(_v) and f_near(_v)
+            _c   = color.new(array.get(_ec, _i), 0)
+            _sty = _i == 4 ? line.style_dotted : line.style_solid   // 200 dotted, like the Flag SMA Lines
+            array.push(_emaLn, line.new(_xL, _v, _x2, _v, color = _c, width = 3, style = _sty, extend = flatFull ? extend.left : extend.none))
+    // 2) value tags — in their OWN column to the right. CONFLUENCE: lines whose values sit
+    //    within confPct of the cluster's lowest line share ONE combined tag naming all of
+    //    them (value shown as the cluster's low-high range, tag anchored on the member
+    //    line nearest price) instead of tags covering each other. Single lines keep the classic tag
+    //    (EMA name + slope arrow + value). Lines always stay on their TRUE value; distinct
+    //    tags nudge apart vertically by flatTagGap so they never stack.
+    if flatTag
+        _tv = array.new_float()
+        _tn = array.new_string()
+        _tc = array.new_color()
+        _ta = array.new_string()   // slope arrow
+        for _i = 0 to 5
+            _v = array.get(_ev, _i)
+            if array.get(_es, _i) and not na(_v) and f_near(_v)
+                _slv = array.get(_el, _i)
+                array.push(_tv, _v)
+                array.push(_tn, array.get(_en, _i))
+                array.push(_tc, array.get(_ec, _i))
+                array.push(_ta, na(_slv) ? "" : _slv == 0 ? " →" : _slv > 0 ? " ▲" : " ▼")
+        if array.size(_tv) > 0
+            _ord  = array.sort_indices(_tv, order.ascending)
+            _tagX = _xR + flatTagOff
+            _gap  = close * flatTagGap
+            float _lastY = na
+            int _k = 0
+            while _k < array.size(_ord)
+                _p0   = array.get(_ord, _k)
+                _base = array.get(_tv, _p0)
+                _hi   = _base
+                _txt  = array.get(_tn, _p0)
+                _col  = array.get(_tc, _p0)
+                _arrT = array.get(_ta, _p0)
+                float _near  = _base                       // the member line nearest price — the merged tag anchors on it
+                float _nearD = math.abs(_base - close)
+                int _m = _k + 1
+                while _m < array.size(_ord)
+                    _pm = array.get(_ord, _m)
+                    _vm = array.get(_tv, _pm)
+                    if confPct > 0 and _base > 0 and math.abs(_vm / _base - 1) <= confPct
+                        _txt  := _txt + " + " + array.get(_tn, _pm)
+                        _hi   := _vm
+                        _arrT := ""
+                        if math.abs(_vm - close) < _nearD
+                            _near  := _vm
+                            _nearD := math.abs(_vm - close)
+                        _m    += 1
+                    else
+                        break
+                _valTxt = _hi > _base ? str.tostring(_base, format.mintick) + "-" + str.tostring(_hi, format.mintick) : str.tostring(_base, format.mintick)
+                _ly = _near   // a merged tag sits ON its member line nearest price (the prior-week-levels-5w house pattern), never floating between lines
+                if flatTagGap > 0 and not na(_lastY) and _ly < _lastY + _gap
+                    _ly := _lastY + _gap
+                _lastY := _ly
+                array.push(_emaLb, label.new(_tagX, _ly, _txt + _arrT + "  " + _valTxt, style = label.style_label_left, color = color.new(_col, 0), textcolor = f_txtcol(_col), size = size.small))
+                _k := _m
