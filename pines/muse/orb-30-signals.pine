@@ -1,7 +1,14 @@
 //@version=6
-// ORB v2026.12.23.1 — version is in the indicator title too: if the
+// ORB v2026.12.23.2 — version is in the indicator title too: if the
 // chart legend does not show this exact version, the chart is running
 // an older copy.
+// v2026.12.23.2: CONFLUENCE on the ORB tags (Victor, 2026-12-23):
+//   when ORB HIGH, MID or LOW sits within the confluence band of a
+//   5 / 21 / 50 / 200 / 250 SMA, PDH, PDL, PWH or PWL (all settled —
+//   last completed day / week), the guest names join the ORB tag in
+//   the house format ("ORB HIGH + 50 SMA + PDH") and the ORB line
+//   draws 2 wider, like the prior-week-levels confluence. Band is a
+//   setting, default 0.5%.
 // v2026.12.23.1: SELECTABLE ORB WINDOW (Victor, 2026-12-23 — "orb can
 //   be 5min/15/30/1h, i should be able to change it in settings. with
 //   a midpoint"). New setting "ORB window (minutes)": 5 / 15 / 30 / 60.
@@ -45,10 +52,12 @@
 //   the session VWAP — so SHORT 698.75 marks there, and no later
 //   completed close that day goes above 700.76, so it is never
 //   stopped. That is the lane's Dec 15 SPY signal to the cent.
-indicator("ORB · v2026.12.23.1", shorttitle = "ORB", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("ORB · v2026.12.23.2", shorttitle = "ORB", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 gO = "ORB"
 orbMins = input.int(15, "ORB window (minutes)", options = [5, 15, 30, 60], group = gO, tooltip = "The opening range is the session's first N minutes from the 09:30 ET open. 5 = locks 09:35, 15 = 09:45, 30 = 10:00, 60 = 10:30 ET.")
+gC = "Confluence"
+confPct = input.float(0.5, "Tag confluence within (%)", minval = 0.0, maxval = 2.0, step = 0.05, group = gC, tooltip = "When an ORB line sits within this % of a 5/21/50/200/250 SMA, PDH, PDL, PWH or PWL, the guest names join the ORB tag and the line draws wider. 0 = no confluence tags.") / 100.0
 
 gL = "Lines"
 widthLn  = input.int(2, "Line width", minval = 1, maxval = 10, group = gL)
@@ -128,6 +137,28 @@ if inRth and nRth > 0
     lastVwap := vwapVal
 plot(showVwap ? vwapVal : na, "VWAP", color = c_vwap, linewidth = 2)
 
+// ── Confluence guests — settled values only: the daily SMAs and
+//    PDH / PDL from the last completed day, PWH / PWL from the last
+//    completed week (the [1] + lookahead_on fetch, same on any
+//    chart timeframe). Guests are never drawn as lines; they only
+//    join an ORB tag when they sit within the confluence band. ─────
+[sma5v, sma21v, sma50v, sma200v, sma250v] = request.security(syminfo.tickerid, "D", [ta.sma(close, 5)[1], ta.sma(close, 21)[1], ta.sma(close, 50)[1], ta.sma(close, 200)[1], ta.sma(close, 250)[1]], lookahead = barmerge.lookahead_on)
+[pdH, pdL] = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+[pwH, pwL] = request.security(syminfo.tickerid, "W", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+
+f_conf(float v) =>
+    string s = ""
+    int n = 0
+    if confPct > 0 and not na(v) and v > 0
+        _gv = array.from(sma5v, sma21v, sma50v, sma200v, sma250v, pdH, pdL, pwH, pwL)
+        _gn = array.from("5 SMA", "21 SMA", "50 SMA", "200 SMA", "250 SMA", "PDH", "PDL", "PWH", "PWL")
+        for i = 0 to array.size(_gv) - 1
+            _g = array.get(_gv, i)
+            if not na(_g) and math.abs(_g / v - 1) <= confPct
+                s += " + " + array.get(_gn, i)
+                n += 1
+    [s, n]
+
 // ── Signals — completed bars only, from the first bar after
 //    the window ends. Stop is checked before entries, and a stop
 //    bar never also enters: after a stop, the NEXT qualifying
@@ -166,12 +197,15 @@ if barstate.islast and locked and not na(lockY)
     int lockMin = orbEnd - lockH * 60
     int tStart = timestamp("America/New_York", lockY, lockMo, lockD, lockH, lockMin)
     int tEnd = timestamp("America/New_York", lockY, lockMo, lockD, 16, 0) + extend_h * 3600 * 1000
-    array.push(_ln, line.new(tStart, orbH, tEnd, orbH, xloc = xloc.bar_time, color = c_orb, width = widthLn))
-    array.push(_lb, label.new(tEnd, orbH, "ORB HIGH " + str.tostring(orbH, format.mintick), xloc = xloc.bar_time, style = label.style_label_up, color = c_orb, textcolor = f_txtcol(c_orb), size = f_tagsize(tagSize)))
-    array.push(_ln, line.new(tStart, orbM, tEnd, orbM, xloc = xloc.bar_time, color = c_mid, width = widthLn, style = line.style_dashed))
-    array.push(_lb, label.new(tEnd, orbM, "ORB MID " + str.tostring(orbM, format.mintick), xloc = xloc.bar_time, style = label.style_label_left, color = c_mid, textcolor = f_txtcol(c_mid), size = f_tagsize(tagSize)))
-    array.push(_ln, line.new(tStart, orbL, tEnd, orbL, xloc = xloc.bar_time, color = c_orb, width = widthLn))
-    array.push(_lb, label.new(tEnd, orbL, "ORB LOW " + str.tostring(orbL, format.mintick), xloc = xloc.bar_time, style = label.style_label_down, color = c_orb, textcolor = f_txtcol(c_orb), size = f_tagsize(tagSize)))
+    [confH, nConfH] = f_conf(orbH)
+    [confM, nConfM] = f_conf(orbM)
+    [confL, nConfL] = f_conf(orbL)
+    array.push(_ln, line.new(tStart, orbH, tEnd, orbH, xloc = xloc.bar_time, color = c_orb, width = widthLn + (nConfH > 0 ? 2 : 0)))
+    array.push(_lb, label.new(tEnd, orbH, "ORB HIGH" + confH + "  " + str.tostring(orbH, format.mintick), xloc = xloc.bar_time, style = label.style_label_up, color = c_orb, textcolor = f_txtcol(c_orb), size = f_tagsize(tagSize)))
+    array.push(_ln, line.new(tStart, orbM, tEnd, orbM, xloc = xloc.bar_time, color = c_mid, width = widthLn + (nConfM > 0 ? 2 : 0), style = line.style_dashed))
+    array.push(_lb, label.new(tEnd, orbM, "ORB MID" + confM + "  " + str.tostring(orbM, format.mintick), xloc = xloc.bar_time, style = label.style_label_left, color = c_mid, textcolor = f_txtcol(c_mid), size = f_tagsize(tagSize)))
+    array.push(_ln, line.new(tStart, orbL, tEnd, orbL, xloc = xloc.bar_time, color = c_orb, width = widthLn + (nConfL > 0 ? 2 : 0)))
+    array.push(_lb, label.new(tEnd, orbL, "ORB LOW" + confL + "  " + str.tostring(orbL, format.mintick), xloc = xloc.bar_time, style = label.style_label_down, color = c_orb, textcolor = f_txtcol(c_orb), size = f_tagsize(tagSize)))
     if showVwap and not na(lastVwap)
         array.push(_lb, label.new(tEnd, lastVwap, "VWAP " + str.tostring(lastVwap, format.mintick), xloc = xloc.bar_time, style = label.style_label_left, color = c_vwap, textcolor = f_txtcol(c_vwap), size = f_tagsize(tagSize)))
 
