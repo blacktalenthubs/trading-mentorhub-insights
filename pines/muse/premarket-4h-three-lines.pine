@@ -1,7 +1,13 @@
 //@version=6
-// Premarket 4H — High/Low, 5 Days v2026.12.25.2 — version is in the
+// Premarket 4H — High/Low, 5 Days v2026.12.25.3 — version is in the
 // indicator title too: if the chart legend does not show this exact
 // version, the chart is running an older copy.
+// v2026.12.25.3 (Victor, 2026-12-25): THE TAGS TERMINATE THE LINES.
+//   Today's pair no longer runs past its tags to the chart edge —
+//   every line now ENDS at its tag, the prior-4h-lines pattern. The
+//   reach past the last bar is the "Line length past the last bar"
+//   setting, default raised to 24 hours so the lines still run well
+//   through the candles before they end.
 // v2026.12.25.2 (Victor, 2026-12-25): CONFLUENCE added to the two lines,
 //   copied from prior-week-levels-5w.pine — never invented. The guests
 //   are the CURRENT levels: PDH / PDL, PWH / PWL, PMH / PML (regular
@@ -37,7 +43,7 @@
 //   stacked lines.
 // v2026.12.15.1: FIRST BUILD — 3 lines (PRE HIGH / PRE LOW / NEXT LOW),
 //   today only, lines ending a few hours past the last bar.
-indicator("Premarket 4H — High/Low, 5 Days · v2026.12.25.2", shorttitle = "PM 4H H/L 5D", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("Premarket 4H — High/Low, 5 Days · v2026.12.25.3", shorttitle = "PM 4H H/L 5D", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 gL = "Lines"
 showPreH = input.bool(true, "PRE HIGH — premarket 4H high", group = gL)
@@ -45,7 +51,7 @@ showPreL = input.bool(true, "PRE LOW — premarket 4H low", group = gL)
 daysShow = input.int(5, "Days to show (today + the days before)", minval = 1, maxval = 5, group = gL)
 widthLn  = input.int(2, "Line width", minval = 1, maxval = 10, group = gL)
 c_pre    = input.color(color.black, "Line colour", group = gL)
-extend_h = input.int(4, "Tag offset past the last bar (hours)", minval = 0, maxval = 96, group = gL, tooltip = "How far past the current bar today's tags sit. Today's lines themselves run to the right edge of the chart.")
+extend_h = input.int(24, "Line length past the last bar (hours)", minval = 0, maxval = 96, group = gL, tooltip = "Today's lines END at their tags, this far past the current bar. Past days' lines end at their tags the next morning.")
 mergePct = input.float(0.25, "Merge lines within %", minval = 0.0, step = 0.05, group = gL, tooltip = "A day's HIGH and LOW closer than this % to each other draw as ONE merged line tagged with both names.")
 tagSize  = input.string("Small", "Tag text size", options = ["Tiny", "Small", "Normal", "Large", "Huge"], group = gL)
 
@@ -207,18 +213,18 @@ if barstate.islast
                         [nmM, cntM] = f_conf(repPrice, "PRE HIGH + PRE LOW", 2)
                         string tagM = nmM + (cntM > 1 ? "  ·×" + str.tostring(cntM) : "") + " " + dayLbl + " " + str.tostring(repPrice, format.mintick)
                         int wM = cntM > 2 ? widthLn + 2 : widthLn
-                        array.push(_ln, line.new(pT, repPrice, d == 0 ? time_close : tEnd, repPrice, xloc = xloc.bar_time, color = c_pre, width = wM, extend = d == 0 ? extend.right : extend.none))
+                        array.push(_ln, line.new(pT, repPrice, tEnd, repPrice, xloc = xloc.bar_time, color = c_pre, width = wM))
                         array.push(_lb, label.new(tEnd, repPrice, tagM, xloc = xloc.bar_time, style = label.style_label_up, color = c_pre, textcolor = f_txtcol(c_pre), size = f_tagsize(tagSize)))
                 else
                     if showPreH
                         [nmH, cntH] = f_conf(pH, "PRE HIGH", 1)
                         string tagH = nmH + (cntH > 1 ? "  ·×" + str.tostring(cntH) : "") + " " + dayLbl + " " + str.tostring(pH, format.mintick)
                         int wH = cntH > 1 ? widthLn + 2 : widthLn
-                        array.push(_ln, line.new(pT, pH, d == 0 ? time_close : tEnd, pH, xloc = xloc.bar_time, color = c_pre, width = wH, extend = d == 0 ? extend.right : extend.none))
+                        array.push(_ln, line.new(pT, pH, tEnd, pH, xloc = xloc.bar_time, color = c_pre, width = wH))
                         array.push(_lb, label.new(tEnd, pH, tagH, xloc = xloc.bar_time, style = label.style_label_up, color = c_pre, textcolor = f_txtcol(c_pre), size = f_tagsize(tagSize)))
                     if showPreL
                         [nmL, cntL] = f_conf(pL, "PRE LOW", 1)
                         string tagL = nmL + (cntL > 1 ? "  ·×" + str.tostring(cntL) : "") + " " + dayLbl + " " + str.tostring(pL, format.mintick)
                         int wL = cntL > 1 ? widthLn + 2 : widthLn
-                        array.push(_ln, line.new(pT, pL, d == 0 ? time_close : tEnd, pL, xloc = xloc.bar_time, color = c_pre, width = wL, extend = d == 0 ? extend.right : extend.none))
+                        array.push(_ln, line.new(pT, pL, tEnd, pL, xloc = xloc.bar_time, color = c_pre, width = wL))
                         array.push(_lb, label.new(tEnd, pL, tagL, xloc = xloc.bar_time, style = label.style_label_down, color = c_pre, textcolor = f_txtcol(c_pre), size = f_tagsize(tagSize)))
