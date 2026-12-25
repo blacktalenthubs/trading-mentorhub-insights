@@ -1,7 +1,9 @@
 //@version=6
-// Premarket 4H — High/Low, 5 Days v2026.12.25.3 — version is in the
+// Premarket 4H — High/Low, 5 Days v2026.12.25.4 — version is in the
 // indicator title too: if the chart legend does not show this exact
 // version, the chart is running an older copy.
+// v2026.12.25.4 (Victor, 2026-12-25): NO DATES ON THE TAGS — a tag is
+//   the line's name(s) and its price, nothing else.
 // v2026.12.25.3 (Victor, 2026-12-25): THE TAGS TERMINATE THE LINES.
 //   Today's pair no longer runs past its tags to the chart edge —
 //   every line now ENDS at its tag, the prior-4h-lines pattern. The
@@ -36,14 +38,13 @@
 //     before the 4H bar that contains the 09:30 ET open.
 //   • Display only — no signals, no alerts. For eyeballing the setup.
 //   Lines are black like Victor's hand-drawn lines in his screenshot;
-//   the tags name each line in plain words with its price and the day
-//   it belongs to. A day's HIGH and LOW sitting within the merge
+//   the tags name each line in plain words with its price. A day's HIGH and LOW sitting within the merge
 //   setting of each other draw as ONE line tagged with both names
 //   ("PRE HIGH + PRE LOW"), the house confluence format — never
 //   stacked lines.
 // v2026.12.15.1: FIRST BUILD — 3 lines (PRE HIGH / PRE LOW / NEXT LOW),
 //   today only, lines ending a few hours past the last bar.
-indicator("Premarket 4H — High/Low, 5 Days · v2026.12.25.3", shorttitle = "PM 4H H/L 5D", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("Premarket 4H — High/Low, 5 Days · v2026.12.25.4", shorttitle = "PM 4H H/L 5D", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 gL = "Lines"
 showPreH = input.bool(true, "PRE HIGH — premarket 4H high", group = gL)
@@ -205,26 +206,25 @@ if barstate.islast
             if not na(pH) and not na(pL) and not na(pT)
                 int tNext = d == 0 ? tEndNow : array.get(dT, d - 1)
                 int tEnd = na(tNext) ? pT + 24 * 3600 * 1000 : tNext
-                string dayLbl = str.format_time(pT, "EEE d", "America/New_York")
                 bool merged = math.abs(pH - pL) / math.min(pH, pL) * 100 <= mergePct
                 if merged
                     if showPreH or showPreL
                         float repPrice = showPreH ? pH : pL
                         [nmM, cntM] = f_conf(repPrice, "PRE HIGH + PRE LOW", 2)
-                        string tagM = nmM + (cntM > 1 ? "  ·×" + str.tostring(cntM) : "") + " " + dayLbl + " " + str.tostring(repPrice, format.mintick)
+                        string tagM = nmM + (cntM > 1 ? "  ·×" + str.tostring(cntM) : "") + " " + str.tostring(repPrice, format.mintick)
                         int wM = cntM > 2 ? widthLn + 2 : widthLn
                         array.push(_ln, line.new(pT, repPrice, tEnd, repPrice, xloc = xloc.bar_time, color = c_pre, width = wM))
                         array.push(_lb, label.new(tEnd, repPrice, tagM, xloc = xloc.bar_time, style = label.style_label_up, color = c_pre, textcolor = f_txtcol(c_pre), size = f_tagsize(tagSize)))
                 else
                     if showPreH
                         [nmH, cntH] = f_conf(pH, "PRE HIGH", 1)
-                        string tagH = nmH + (cntH > 1 ? "  ·×" + str.tostring(cntH) : "") + " " + dayLbl + " " + str.tostring(pH, format.mintick)
+                        string tagH = nmH + (cntH > 1 ? "  ·×" + str.tostring(cntH) : "") + " " + str.tostring(pH, format.mintick)
                         int wH = cntH > 1 ? widthLn + 2 : widthLn
                         array.push(_ln, line.new(pT, pH, tEnd, pH, xloc = xloc.bar_time, color = c_pre, width = wH))
                         array.push(_lb, label.new(tEnd, pH, tagH, xloc = xloc.bar_time, style = label.style_label_up, color = c_pre, textcolor = f_txtcol(c_pre), size = f_tagsize(tagSize)))
                     if showPreL
                         [nmL, cntL] = f_conf(pL, "PRE LOW", 1)
-                        string tagL = nmL + (cntL > 1 ? "  ·×" + str.tostring(cntL) : "") + " " + dayLbl + " " + str.tostring(pL, format.mintick)
+                        string tagL = nmL + (cntL > 1 ? "  ·×" + str.tostring(cntL) : "") + " " + str.tostring(pL, format.mintick)
                         int wL = cntL > 1 ? widthLn + 2 : widthLn
                         array.push(_ln, line.new(pT, pL, tEnd, pL, xloc = xloc.bar_time, color = c_pre, width = wL))
                         array.push(_lb, label.new(tEnd, pL, tagL, xloc = xloc.bar_time, style = label.style_label_down, color = c_pre, textcolor = f_txtcol(c_pre), size = f_tagsize(tagSize)))
