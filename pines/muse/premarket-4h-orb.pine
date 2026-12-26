@@ -1,7 +1,23 @@
 //@version=6
-// Premarket 4H + ORB v2026.12.26.4 — version is in the indicator
+// Premarket 4H + ORB v2026.12.26.5 — version is in the indicator
 // title too: if the chart legend does not show this exact version,
 // the chart is running an older copy.
+// v2026.12.26.5 (Victor, 2026-12-26: "the lines should all be
+//   equal lengths and also cut through price. tags should be at
+//   same end level" — and "tags should end the line to the right
+//   not staying under the line. we have done similar work so many
+//   times and yet we keep going back and forth"): ONE WINDOW FOR
+//   EVERY LINE, TAGS TERMINATING TO THE RIGHT. All lines — every
+//   PRE pair, ORB HIGH / MID / LOW, the 8 / 21 EMAs — run from the
+//   oldest shown day's premarket candle to ONE shared end past the
+//   last bar, cutting through the price, and every tag sits at that
+//   end as label_right: on its line's own level, ending the line to
+//   the right, never hanging above or below it. Tags terminating
+//   lines was settled on the standalone Premarket script
+//   (v2026.12.25.3) and the merge failed to carry it over; it is
+//   now recorded as the house rule. The two old extend settings
+//   are one: "All lines end this far past the last bar (hours)",
+//   default 24.
 // v2026.12.26.4 (Victor, 2026-12-26: "now add horizontal 8/21 ema
 //   to it... the ema should follow time frame"): the 8 EMA and the
 //   21 EMA of the CHART's own bars (no timeframe fetch — on the
@@ -65,7 +81,7 @@
 //     state machine underneath runs the same.
 //   Built for a 5-minute chart, regular session, America/New_York —
 //   the ORB parent's terms. Display and markers only, no alerts.
-indicator("Premarket 4H + ORB · v2026.12.26.4", shorttitle = "PM4H + ORB", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("Premarket 4H + ORB · v2026.12.26.5", shorttitle = "PM4H + ORB", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 gP = "Premarket 4H — the 4H levels"
 showPreH  = input.bool(true, "PRE HIGH — premarket 4H high", group = gP)
@@ -73,7 +89,6 @@ showPreL  = input.bool(true, "PRE LOW — premarket 4H low", group = gP)
 daysShow  = input.int(5, "Days to show (today + the days before)", minval = 1, maxval = 5, group = gP)
 widthPre  = input.int(2, "PRE line width", minval = 1, maxval = 10, group = gP)
 c_pre     = input.color(color.black, "PRE line colour", group = gP)
-extendPre = input.int(24, "PRE line length past the last bar (hours)", minval = 0, maxval = 96, group = gP, tooltip = "Today's PRE lines END at their tags, this far past the current bar. Past days' lines end at their tags the next morning.")
 mergePct  = input.float(0.25, "Merge a day's HIGH and LOW within %", minval = 0.0, step = 0.05, group = gP, tooltip = "A day's HIGH and LOW closer than this % to each other draw as ONE merged line tagged with both names.")
 
 gO = "ORB"
@@ -85,7 +100,6 @@ c_orb      = input.color(color.black, "ORB HIGH / LOW colour", group = gO)
 c_mid      = input.color(color.black, "ORB MID colour", group = gO)
 showVwap   = input.bool(true, "Show session VWAP", group = gO)
 c_vwap     = input.color(#2962FF, "VWAP colour", group = gO)
-extendOrb  = input.int(4, "Extend ORB lines past the close (hours)", minval = 0, maxval = 96, group = gO, tooltip = "How far the ORB lines reach past the 16:00 ET close, so the tags stay readable.")
 
 gE = "EMA lines — chart timeframe"
 showEma8  = input.bool(true, "8 EMA line", group = gE)
@@ -117,6 +131,7 @@ orbConfPct = input.float(0.5, "ORB tags — guests within (%)", minval = 0.0, ma
 xoConfPct  = input.float(0.4, "Entry-marker confluence note within (%)", minval = 0.0, maxval = 3.0, step = 0.05, group = gC, tooltip = "An entry marker gets '+ PRE HIGH' / '+ PRE LOW' when the ORB level it broke sits within this % of the PRE level on its side. 0 = no marker notes.") / 100.0
 
 gD = "Display"
+extendAll = input.int(24, "All lines end this far past the last bar (hours)", minval = 0, maxval = 96, group = gD, tooltip = "Every line shares one window: from the oldest shown day's premarket candle to this far past the current bar. Every tag sits at that one end, ending its line to the right.")
 tagSize = input.string("Small", "Tag text size", options = ["Tiny", "Small", "Normal", "Large", "Huge"], group = gD)
 gH = "HUD"
 showHud = input.bool(true, "Show HUD", group = gH)
@@ -389,15 +404,23 @@ if barstate.islast
     float[] dH = array.from(d0H, d1H, d2H, d3H, d4H)
     float[] dL = array.from(d0L, d1L, d2L, d3L, d4L)
     int[]   dT = array.from(d0T, d1T, d2T, d3T, d4T)
-    int tEndNow = time_close + extendPre * 3600 * 1000
+    // One window for every line (v2026.12.26.5): from the OLDEST
+    // shown day's premarket candle to one shared end past the last
+    // bar. The slots run newest-first, so the last valid latch time
+    // in the loop is the oldest shown day's.
+    int tWin0 = na
+    for w = 0 to 4
+        if w < daysShow and not na(array.get(dT, w))
+            tWin0 := array.get(dT, w)
+    if na(tWin0)
+        tWin0 := timestamp("America/New_York", year(time, "America/New_York"), month(time, "America/New_York"), dayofmonth(time, "America/New_York"), 4, 0)
+    int tWin1 = time_close + extendAll * 3600 * 1000
     for d = 0 to 4
         if d < daysShow
             float pH = array.get(dH, d)
             float pL = array.get(dL, d)
             int   pT = array.get(dT, d)
             if not na(pH) and not na(pL) and not na(pT)
-                int tNext = d == 0 ? tEndNow : array.get(dT, d - 1)
-                int tEnd = na(tNext) ? pT + 24 * 3600 * 1000 : tNext
                 bool merged = math.abs(pH - pL) / math.min(pH, pL) * 100 <= mergePct
                 if merged
                     if showPreH or showPreL
@@ -405,54 +428,46 @@ if barstate.islast
                         array.push(hKind, 0)
                         array.push(hSide, 0)
                         array.push(hDay, d)
-                        array.push(hT0, pT)
-                        array.push(hT1, tEnd)
+                        array.push(hT0, tWin0)
+                        array.push(hT1, tWin1)
                 else
                     if showPreH
                         array.push(hP, pH)
                         array.push(hKind, 0)
                         array.push(hSide, 1)
                         array.push(hDay, d)
-                        array.push(hT0, pT)
-                        array.push(hT1, tEnd)
+                        array.push(hT0, tWin0)
+                        array.push(hT1, tWin1)
                     if showPreL
                         array.push(hP, pL)
                         array.push(hKind, 0)
                         array.push(hSide, 2)
                         array.push(hDay, d)
-                        array.push(hT0, pT)
-                        array.push(hT1, tEnd)
+                        array.push(hT0, tWin0)
+                        array.push(hT1, tWin1)
     bool orbReady = locked and not na(lockY)
-    int lockH = 0
-    int lockMin = 0
-    int tOrb0 = na
-    int tOrb1 = na
     if orbReady
-        lockH := int(math.floor(orbEnd / 60.0))
-        lockMin := orbEnd - lockH * 60
-        tOrb0 := timestamp("America/New_York", lockY, lockMo, lockD, lockH, lockMin)
-        tOrb1 := timestamp("America/New_York", lockY, lockMo, lockD, 16, 0) + extendOrb * 3600 * 1000
         if showOrbHL
             array.push(hP, orbH)
             array.push(hKind, 1)
             array.push(hSide, 0)
             array.push(hDay, -1)
-            array.push(hT0, tOrb0)
-            array.push(hT1, tOrb1)
+            array.push(hT0, tWin0)
+            array.push(hT1, tWin1)
         if showOrbMid
             array.push(hP, orbM)
             array.push(hKind, 1)
             array.push(hSide, 1)
             array.push(hDay, -1)
-            array.push(hT0, tOrb0)
-            array.push(hT1, tOrb1)
+            array.push(hT0, tWin0)
+            array.push(hT1, tWin1)
         if showOrbHL
             array.push(hP, orbL)
             array.push(hKind, 1)
             array.push(hSide, 2)
             array.push(hDay, -1)
-            array.push(hT0, tOrb0)
-            array.push(hT1, tOrb1)
+            array.push(hT0, tWin0)
+            array.push(hT1, tWin1)
     int nHosts = array.size(hP)
     // Claim every guest for its closest eligible host
     array.clear(_gHost)
@@ -485,26 +500,24 @@ if barstate.islast
                 string tag = nm + " " + str.tostring(hp, format.mintick)
                 int w = cnt > baseCnt ? widthPre + 2 : widthPre
                 array.push(_ln, line.new(t0, hp, t1, hp, xloc = xloc.bar_time, color = c_pre, width = w))
-                array.push(_lb, label.new(t1, hp, tag, xloc = xloc.bar_time, style = sd == 2 ? label.style_label_down : label.style_label_up, color = c_pre, textcolor = f_txtcol(c_pre), size = f_tagsize(tagSize)))
+                array.push(_lb, label.new(t1, hp, tag, xloc = xloc.bar_time, style = label.style_label_right, color = c_pre, textcolor = f_txtcol(c_pre), size = f_tagsize(tagSize)))
             else
                 string base = sd == 0 ? "ORB HIGH" : sd == 1 ? "ORB MID" : "ORB LOW"
                 [txt, n] = f_tagOrb(h, base)
                 string tag = txt + "  " + str.tostring(hp, format.mintick)
                 int w = widthOrb + (n > 0 ? 2 : 0)
                 array.push(_ln, line.new(t0, hp, t1, hp, xloc = xloc.bar_time, color = sd == 1 ? c_mid : c_orb, width = w, style = sd == 1 ? line.style_dashed : line.style_solid))
-                array.push(_lb, label.new(t1, hp, tag, xloc = xloc.bar_time, style = sd == 0 ? label.style_label_up : sd == 2 ? label.style_label_down : label.style_label_left, color = sd == 1 ? c_mid : c_orb, textcolor = f_txtcol(sd == 1 ? c_mid : c_orb), size = f_tagsize(tagSize)))
+                array.push(_lb, label.new(t1, hp, tag, xloc = xloc.bar_time, style = label.style_label_right, color = sd == 1 ? c_mid : c_orb, textcolor = f_txtcol(sd == 1 ? c_mid : c_orb), size = f_tagsize(tagSize)))
     if orbReady and showVwap and not na(lastVwap)
-        array.push(_lb, label.new(tOrb1, lastVwap, "VWAP " + str.tostring(lastVwap, format.mintick), xloc = xloc.bar_time, style = label.style_label_left, color = c_vwap, textcolor = f_txtcol(c_vwap), size = f_tagsize(tagSize)))
-    // The flat EMA lines — across today's regular session, ending
-    // where the ORB tags end. Standalone: no guests, never hosts.
-    int tEma0 = timestamp("America/New_York", year(time, "America/New_York"), month(time, "America/New_York"), dayofmonth(time, "America/New_York"), 9, 30)
-    int tEma1 = timestamp("America/New_York", year(time, "America/New_York"), month(time, "America/New_York"), dayofmonth(time, "America/New_York"), 16, 0) + extendOrb * 3600 * 1000
+        array.push(_lb, label.new(tWin1, lastVwap, "VWAP " + str.tostring(lastVwap, format.mintick), xloc = xloc.bar_time, style = label.style_label_right, color = c_vwap, textcolor = f_txtcol(c_vwap), size = f_tagsize(tagSize)))
+    // The flat EMA lines — the same shared window as every other
+    // line. Standalone: no guests, never hosts.
     if showEma8 and not na(ema8v) and ema8v > 0
-        array.push(_ln, line.new(tEma0, ema8v, tEma1, ema8v, xloc = xloc.bar_time, color = c_ema8, width = 2))
-        array.push(_lb, label.new(tEma1, ema8v, "8 EMA " + str.tostring(ema8v, format.mintick), xloc = xloc.bar_time, style = label.style_label_left, color = c_ema8, textcolor = f_txtcol(c_ema8), size = f_tagsize(tagSize)))
+        array.push(_ln, line.new(tWin0, ema8v, tWin1, ema8v, xloc = xloc.bar_time, color = c_ema8, width = 2))
+        array.push(_lb, label.new(tWin1, ema8v, "8 EMA " + str.tostring(ema8v, format.mintick), xloc = xloc.bar_time, style = label.style_label_right, color = c_ema8, textcolor = f_txtcol(c_ema8), size = f_tagsize(tagSize)))
     if showEma21 and not na(ema21v) and ema21v > 0
-        array.push(_ln, line.new(tEma0, ema21v, tEma1, ema21v, xloc = xloc.bar_time, color = c_ema21, width = 2))
-        array.push(_lb, label.new(tEma1, ema21v, "21 EMA " + str.tostring(ema21v, format.mintick), xloc = xloc.bar_time, style = label.style_label_left, color = c_ema21, textcolor = f_txtcol(c_ema21), size = f_tagsize(tagSize)))
+        array.push(_ln, line.new(tWin0, ema21v, tWin1, ema21v, xloc = xloc.bar_time, color = c_ema21, width = 2))
+        array.push(_lb, label.new(tWin1, ema21v, "21 EMA " + str.tostring(ema21v, format.mintick), xloc = xloc.bar_time, style = label.style_label_right, color = c_ema21, textcolor = f_txtcol(c_ema21), size = f_tagsize(tagSize)))
 
 // ── HUD — top-right, plain words: today's PRE pair over the ORB ──
 bool is5m = timeframe.isminutes and timeframe.multiplier == 5
