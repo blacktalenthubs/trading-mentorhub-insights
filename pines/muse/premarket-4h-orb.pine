@@ -1,7 +1,16 @@
 //@version=6
-// Premarket 4H + ORB v2026.12.26.2 — version is in the indicator
+// Premarket 4H + ORB v2026.12.26.3 — version is in the indicator
 // title too: if the chart legend does not show this exact version,
 // the chart is running an older copy.
+// v2026.12.26.3 (Victor, 2026-12-26, on the .2 chart: "why is pre
+//   low appearing twice?"): PRE LOW was named on ORB LOW's tag AND
+//   on its own line — the claiming rule covered guests, but the PRE
+//   levels are hosts too, so as cross-guests they got named twice
+//   (PRE HIGH on ORB MID's tag had the same fault). Rule now: A TAG
+//   ONLY NAMES LEVELS THAT HAVE NO LINE OF THEIR OWN. PRE HIGH /
+//   PRE LOW have lines, so they never join another tag — the
+//   PRE ↔ ORB confluence is stated where the trade happens, on the
+//   entry marker ("LONG ... + PRE HIGH"), and nowhere else.
 // v2026.12.26.2 (Victor, 2026-12-26, on the .1 chart: "why the
 //   duplicate tags in each line... and 200sma confluence twice
 //   different lines? makes no sense and confusing"): ONE LEVEL, ONE
@@ -41,12 +50,11 @@
 //   • EVERYTHING CAN BE UNCHECKED: PRE HIGH, PRE LOW, the days
 //     shown, every confluence guest, ORB HIGH / LOW, ORB MID, VWAP,
 //     the entry markers, the stop markers, the marker confluence
-//     note, the PRE names on ORB tags, and the HUD — each has its
-//     own setting. Unchecking a marker hides the marker only; the
+//     note, and the HUD — each has its own setting. Unchecking a marker hides the marker only; the
 //     state machine underneath runs the same.
 //   Built for a 5-minute chart, regular session, America/New_York —
 //   the ORB parent's terms. Display and markers only, no alerts.
-indicator("Premarket 4H + ORB · v2026.12.26.2", shorttitle = "PM4H + ORB", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("Premarket 4H + ORB · v2026.12.26.3", shorttitle = "PM4H + ORB", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 gP = "Premarket 4H — the 4H levels"
 showPreH  = input.bool(true, "PRE HIGH — premarket 4H high", group = gP)
@@ -89,8 +97,7 @@ enS100 = input.bool(true, "100 SMA", inline = "sm2", group = gC)
 enS200 = input.bool(true, "200 SMA", inline = "sm3", group = gC)
 enS250 = input.bool(true, "250 SMA", inline = "sm3", group = gC)
 orbConfPct = input.float(0.5, "ORB tags — guests within (%)", minval = 0.0, maxval = 2.0, step = 0.05, group = gC, tooltip = "When an ORB line sits within this % of a 5/21/50/200/250 SMA, PDH, PDL, PWH or PWL, the guest names join the ORB tag and the line draws wider. 0 = no ORB confluence tags.") / 100.0
-xoConfPct  = input.float(0.4, "4H ↔ ORB confluence within (%)", minval = 0.0, maxval = 3.0, step = 0.05, group = gC, tooltip = "The band between the two systems: PRE HIGH / PRE LOW vs the ORB lines, and the note on entry markers. 0 = no cross-confluence shown.") / 100.0
-showPreInOrb = input.bool(true, "PRE HIGH / LOW join ORB tags", group = gC)
+xoConfPct  = input.float(0.4, "Entry-marker confluence note within (%)", minval = 0.0, maxval = 3.0, step = 0.05, group = gC, tooltip = "An entry marker gets '+ PRE HIGH' / '+ PRE LOW' when the ORB level it broke sits within this % of the PRE level on its side. 0 = no marker notes.") / 100.0
 
 gD = "Display"
 tagSize = input.string("Small", "Tag text size", options = ["Tiny", "Small", "Normal", "Large", "Huge"], group = gD)
@@ -237,15 +244,12 @@ plot(showVwap ? vwapVal : na, "VWAP", color = c_vwap, linewidth = 2)
 // ── Guest pool + claiming. A guest is a level (PDH, 200 SMA, ...).
 //    _go flags the guests that belong to the ORB tag set. _gHost is
 //    filled on the last bar: the ONE host each guest is claimed by
-//    (-1 = claimed by none). _xoH / _xoL: the ORB host PRE HIGH /
-//    PRE LOW are claimed by. ───────────────────────────────────────
+//    (-1 = claimed by none). ───────────────────────────────────────
 var float[]  _gv = array.new_float()   // guest values, filled on the last bar
 var string[] _gn = array.new_string()  // guest names (SMA guests store just the number)
 var bool[]   _gs = array.new_bool()    // guest is an SMA — groups into one PRE tag segment
 var bool[]   _go = array.new_bool()    // guest belongs to the ORB tag set
 var int[]    _gHost = array.new_int()  // host index each guest is claimed by
-var int _xoH = -1
-var int _xoL = -1
 f_guest(float v, string nm, bool show, bool isSma, bool inOrb) =>
     if show and not na(v) and v > 0
         array.push(_gv, v)
@@ -270,8 +274,9 @@ f_tagPre(int h, string base, int baseCnt) =>
     if sma != ""
         nm := nm + " + " + sma + " SMA"
     [nm, cnt]
-// ORB tag text for host h: its claimed guests (full names, the ORB
-// parent's format), plus the PRE name when this host claimed it.
+// ORB tag text for host h: its claimed guests only (full names,
+// the ORB parent's format). PRE HIGH / PRE LOW are never guests —
+// they have their own lines (v2026.12.26.3).
 f_tagOrb(int h, string base) =>
     string s = base
     int n = 0
@@ -280,12 +285,6 @@ f_tagOrb(int h, string base) =>
             if array.get(_gHost, k) == h
                 s += " + " + (array.get(_gs, k) ? array.get(_gn, k) + " SMA" : array.get(_gn, k))
                 n += 1
-    if h == _xoH
-        s += " + PRE HIGH"
-        n += 1
-    if h == _xoL
-        s += " + PRE LOW"
-        n += 1
     [s, n]
 
 // ── Signals — the ORB parent's rules, completed bars only, from the
@@ -324,9 +323,9 @@ if barstate.isconfirmed and locked and inRth and not inOrb and not na(vwapVal) a
 //    slot), hKind 1 = ORB (hSide 0 HIGH / 1 MID / 2 LOW). Each guest
 //    is claimed by the CLOSEST host inside that host's band — PRE
 //    hosts use the PRE band and take any guest; ORB hosts use the
-//    ORB band and take only ORB-set guests. PRE HIGH / PRE LOW are
-//    then claimed the same way by the ORB hosts at the cross band.
-//    A level ends up named on exactly one line. ────────────────────
+//    ORB band and take only ORB-set guests. A level ends up named
+//    on exactly one line, and only levels with no line of their own
+//    are ever named. ───────────────────────────────────────────────
 var line[]  _ln = array.new_line()
 var label[] _lb = array.new_label()
 if barstate.islast
@@ -447,28 +446,6 @@ if barstate.islast
                         best := h
                         bestD := dist
             array.push(_gHost, best)
-    // Claim PRE HIGH / PRE LOW for their closest ORB host
-    _xoH := -1
-    _xoL := -1
-    if showPreInOrb and xoConfPct > 0 and nHosts > 0
-        if not na(d0H) and d0H > 0
-            float bestD = 1e9
-            for h = 0 to nHosts - 1
-                if array.get(hKind, h) == 1
-                    float hp = array.get(hP, h)
-                    float dist = math.abs(d0H - hp) / hp
-                    if dist <= xoConfPct and dist < bestD
-                        _xoH := h
-                        bestD := dist
-        if not na(d0L) and d0L > 0
-            float bestD2 = 1e9
-            for h = 0 to nHosts - 1
-                if array.get(hKind, h) == 1
-                    float hp2 = array.get(hP, h)
-                    float dist2 = math.abs(d0L - hp2) / hp2
-                    if dist2 <= xoConfPct and dist2 < bestD2
-                        _xoL := h
-                        bestD2 := dist2
     // Draw the hosts with their tags
     if nHosts > 0
         for h = 0 to nHosts - 1
