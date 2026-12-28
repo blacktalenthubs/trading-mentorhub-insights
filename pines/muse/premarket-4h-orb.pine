@@ -1,7 +1,13 @@
 //@version=6
-// Premarket 4H + ORB v2026.12.26.6 — version is in the indicator
+// Premarket 4H + ORB v2026.12.28.1 — version is in the indicator
 // title too: if the chart legend does not show this exact version,
 // the chart is running an older copy.
+// v2026.12.28.1 (Victor, 2026-12-28: "the lines are too long to
+//   the right and hard to see the tags"): the shared end moves
+//   from 24 hours past the last bar to 2 — the lines still share
+//   one end and every tag still terminates its line to the right,
+//   but the tags now sit just past the price where they can be
+//   seen. The setting stays adjustable (0–96 hours).
 // v2026.12.26.6 (Victor, 2026-12-26: "ignore historical days.
 //   focus on the most recent 1 day only"): ONE DAY ONLY. The four
 //   historical PRE pairs and the Days-to-show setting are gone —
@@ -87,7 +93,7 @@
 //     state machine underneath runs the same.
 //   Built for a 5-minute chart, regular session, America/New_York —
 //   the ORB parent's terms. Display and markers only, no alerts.
-indicator("Premarket 4H + ORB · v2026.12.26.6", shorttitle = "PM4H + ORB", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("Premarket 4H + ORB · v2026.12.28.1", shorttitle = "PM4H + ORB", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 gP = "Premarket 4H — the 4H levels"
 showPreH  = input.bool(true, "PRE HIGH — premarket 4H high", group = gP)
@@ -136,7 +142,7 @@ orbConfPct = input.float(0.5, "ORB tags — guests within (%)", minval = 0.0, ma
 xoConfPct  = input.float(0.4, "Entry-marker confluence note within (%)", minval = 0.0, maxval = 3.0, step = 0.05, group = gC, tooltip = "An entry marker gets '+ PRE HIGH' / '+ PRE LOW' when the ORB level it broke sits within this % of the PRE level on its side. 0 = no marker notes.") / 100.0
 
 gD = "Display"
-extendAll = input.int(24, "All lines end this far past the last bar (hours)", minval = 0, maxval = 96, group = gD, tooltip = "Every line shares one window: from today's premarket candle to this far past the current bar. Every tag sits at that one end, ending its line to the right.")
+extendAll = input.int(2, "All lines end this far past the last bar (hours)", minval = 0, maxval = 96, group = gD, tooltip = "Every line shares one window: from today's premarket candle to this far past the current bar. Every tag sits at that one end, ending its line to the right. Default 2 hours so the tags sit just past the price and stay easy to see.")
 tagSize = input.string("Small", "Tag text size", options = ["Tiny", "Small", "Normal", "Large", "Huge"], group = gD)
 gH = "HUD"
 showHud = input.bool(true, "Show HUD", group = gH)
