@@ -1,7 +1,13 @@
 //@version=6
-// Locked Morning 4H — Retest v2026.12.28.3 — version is in the
+// Locked Morning 4H — Retest v2026.12.28.4 — version is in the
 // indicator title too: if the chart legend does not show this
 // exact version, the chart is running an older copy.
+// v2026.12.28.4 (Victor, 2026-12-28): the signal markers
+//   (RETEST LONG / RETEST SHORT / RECLAIM) are now all SMALL
+//   labels sitting BELOW their entry candle — anchored at the
+//   bar's low, style_label_up — instead of sitting on the
+//   price action where the candles buried them. Line tags,
+//   flips, retest logic and the HUD are untouched.
 // v2026.12.28.3 (Victor, 2026-12-28): the 5-minute 21 EMA is
 //   now drawn as a HORIZONTAL FLAT line at its current value —
 //   a level to read price against — not a sloping plot. One
@@ -55,7 +61,7 @@
 //   America/New_York. Every line, marker and the HUD can be
 //   unchecked on its own; unchecking hides the display only —
 //   the state machine and the alerts run the same.
-indicator("Locked Morning 4H — Retest v2026.12.28.3", shorttitle = "Locked 4H Retest", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("Locked Morning 4H — Retest v2026.12.28.4", shorttitle = "Locked 4H Retest", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 gL = "Locked morning 4H — the day's two lines"
 showHigh = input.bool(true, "4H HIGH line", group = gL)
@@ -195,12 +201,12 @@ if barstate.isconfirmed and inRth and not na(d0H) and not na(d0L) and d0H > d0L 
         hRole  := 0
         hArmed := false
         if showReclMk
-            label.new(bar_index, d0H, "RECLAIM", style = label.style_label_down, color = c_recl, textcolor = color.white, size = size.small)
+            label.new(bar_index, low, "RECLAIM", style = label.style_label_up, color = c_recl, textcolor = color.white, size = size.small)
     if lRole == 1 and close > d0L
         lRole  := 0
         lArmed := false
         if showReclMk
-            label.new(bar_index, d0L, "RECLAIM", style = label.style_label_up, color = c_recl, textcolor = color.white, size = size.small)
+            label.new(bar_index, low, "RECLAIM", style = label.style_label_up, color = c_recl, textcolor = color.white, size = size.small)
     // Flips — the break itself never signals; it only flips
     if hRole == 0 and close > d0H
         hRole    := 1
@@ -218,13 +224,13 @@ if barstate.isconfirmed and inRth and not na(d0H) and not na(d0L) and d0H > d0L 
         sigLongDay := true
         alert("RETEST LONG — morning 4H HIGH " + str.tostring(d0H, format.mintick) + " held as support", alert.freq_once_per_bar_close)
         if showLongMk
-            label.new(bar_index, low, "RETEST LONG", style = label.style_label_up, color = c_long, textcolor = f_txtcol(c_long), size = f_tagsize(tagSize))
+            label.new(bar_index, low, "RETEST LONG", style = label.style_label_up, color = c_long, textcolor = f_txtcol(c_long), size = size.small)
     if lArmed and not na(lFlipBar) and bar_index > lFlipBar and close < d0L and high >= d0L * (1 - testTol)
         lArmed      := false
         sigShortDay := true
         alert("RETEST SHORT — morning 4H LOW " + str.tostring(d0L, format.mintick) + " rejected as resistance", alert.freq_once_per_bar_close)
         if showShortMk
-            label.new(bar_index, high, "RETEST SHORT", style = label.style_label_down, color = c_short, textcolor = f_txtcol(c_short), size = f_tagsize(tagSize))
+            label.new(bar_index, low, "RETEST SHORT", style = label.style_label_up, color = c_short, textcolor = f_txtcol(c_short), size = size.small)
 
 // ── Draw — ONE coordinated pass on the last bar (delete-then-
 //    redraw, the house pattern). Both lines share one window:
