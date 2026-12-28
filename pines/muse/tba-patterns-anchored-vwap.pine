@@ -1,5 +1,13 @@
 //@version=5
-// TBA Patterns + Anchored VWAP — v2026.12.02.1
+// TBA Patterns + SMA — v2026.12.28.1
+// v2026.12.28.1 — CLEANUP (Victor, 2026-12-28): the EMAs, the anchored /
+// rolling VWAP section, and the volume-ratio settings + display are REMOVED.
+// What is left is the SMA set (5 / 8 / 20 / 50 / 200 / 250), the TBA engine
+// with its current / Former / Past TBA lines, and everything else exactly as
+// it was. The webhook alerts (TBA breakout · SMA support · levels) are
+// UNTOUCHED — the volume ratio still feeds their payloads, computed at the
+// old defaults (20-day average, 5-minute intraday bars) with no settings
+// and no display of its own.
 // v2026.12.02.1 — added the 250 SMA to the SMA set (now 5 / 8 / 20 / 50 / 200 / 250),
 // with the same treatment as the 200: own toggle (on by default), own colour, width-4
 // plot, and it follows the EMA/MA timeframe lock like the rest of the set.
@@ -33,7 +41,7 @@
 // v2026.10.28.1 — added the SMA support webhook family (8/21/50 daily SMA
 // support, rules swing_sma<N>_support) next to the TBA breakout hook, for
 // Victor's Pine-vs-scanner evaluation. No dedup in the Pine by design.
-indicator("TBA Patterns + Anchored VWAP v2026.12.02.1", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
+indicator("TBA Patterns + SMA v2026.12.28.1", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
 
 g1 = "Swings"
 pivLen  = input.int(5, "Swing pivot length", minval=2, group=g1)
@@ -113,26 +121,6 @@ showHUD  = input.bool(true, "Show HUD", group=g5)
 hudPos   = input.string("Top Right", "HUD position", options=["Top Right", "Middle Right", "Bottom Right", "Top Left", "Bottom Left"], group=g5)
 hudSize  = input.string("Large", "HUD text size", options=["Small", "Normal", "Large", "Huge"], group=g5)
 
-gVR = "Volume ratio (Zanger · daily chart only)"
-showVR = input.bool(true, "Show volume ratio in HUD", group=gVR)
-vrLen  = input.int(20, "Average over (days)", minval=5, maxval=50, group=gVR)
-vrLtf  = input.timeframe("5", "Intraday resolution", group=gVR)
-vrPace = input.int(3, "Pace lookback (intraday bars)", minval=1, group=gVR)
-
-gE = "EMAs (8 / 21 / 50)"
-showE8   = input.bool(false, "8 EMA",   inline="e",  group=gE)
-showE21  = input.bool(false, "21 EMA",  inline="e",  group=gE)
-showE50  = input.bool(false, "50 EMA",  inline="e",  group=gE)
-showE100 = input.bool(false, "100 EMA", inline="e2", group=gE)
-showE200 = input.bool(false, "200 EMA", inline="e2", group=gE)
-emaLock  = input.bool(false, "Lock EMAs/MAs to a timeframe (UNCHECK = follow chart / unlock)", group=gE)
-emaTf    = input.timeframe("D", "…lock to this timeframe (only when locked above)", group=gE)
-colE8    = input.color(#00BCD4,      "8",   inline="ec", group=gE)
-colE21   = input.color(#9C27B0,      "21",  inline="ec", group=gE)
-colE50   = input.color(color.green,  "50",  inline="ec", group=gE)
-colE100  = input.color(#F57F17,      "100", inline="ec", group=gE)
-colE200  = input.color(color.black,  "200E",inline="ec", group=gE)
-
 gS = "SMAs (5 / 8 / 20 / 50 / 200 / 250)"
 showS5   = input.bool(false, "5 SMA",  inline="s",  group=gS)
 showS8   = input.bool(false, "8 SMA",   inline="s",  group=gS)
@@ -146,6 +134,8 @@ colS20   = input.color(#9C27B0, "20",  inline="sc", group=gS)
 colS50   = input.color(#FFEB3B, "50",  inline="sc", group=gS)
 colS200  = input.color(#FF0000, "200", inline="sc", group=gS)
 colS250  = input.color(#90A4AE, "250", inline="sc", group=gS)
+emaLock  = input.bool(false, "Lock MAs to a timeframe (UNCHECK = follow chart / unlock)", group=gS)
+emaTf    = input.timeframe("D", "…lock to this timeframe (only when locked above)", group=gS)
 
 gLk = "Lock levels to a timeframe"
 lockLevels = input.bool(true, "Lock TBA / stop / support / resistance to a fixed timeframe", group=gLk, tooltip="ON = the pattern levels are computed on the timeframe below and stay put on any chart TF (so a 15m chart still shows the DAILY levels). The current forming HTF bar updates live.")
@@ -169,29 +159,17 @@ rsAtHigh = showRS and not na(rsLine) and rsLine >= ta.highest(rsLine, rsLook) * 
 recLow  = ta.lowest(low, 10)
 recHigh = ta.highest(high, 10)
 
-// 8 / 21 / 50 EMA — each toggleable; optionally locked to a fixed timeframe (settled [1] +
-// lookahead_on = non-repainting, same values on any chart TF). Unlocked = live chart-TF EMA.
-f_ema(simple int len) =>
-    emaLock ? request.security(syminfo.tickerid, emaTf, ta.ema(close, len)[1], lookahead=barmerge.lookahead_on) : ta.ema(close, len)
+// SMAs — optionally locked to a fixed timeframe (settled [1] + lookahead_on =
+// non-repainting, same values on any chart TF). Unlocked = live chart-TF SMA.
 f_sma(simple int len) =>
     emaLock ? request.security(syminfo.tickerid, emaTf, ta.sma(close, len)[1], lookahead=barmerge.lookahead_on) : ta.sma(close, len)
-ema8   = f_ema(8)
-ema21  = f_ema(21)
-ema50  = f_ema(50)
-ema100 = f_ema(100)
-ema200 = f_ema(200)
 sma5v   = f_sma(5)
 sma8v   = f_sma(8)
 sma20v  = f_sma(20)
 sma50v  = f_sma(50)
 sma200v = f_sma(200)
 sma250v = f_sma(250)
-plot(showE8   ? ema8   : na, "8 EMA",   color=color.new(colE8, 0),   linewidth=1)
-plot(showE21  ? ema21  : na, "21 EMA",  color=color.new(colE21, 0),  linewidth=1)
-plot(showE50  ? ema50  : na, "50 EMA",  color=color.new(colE50, 0),  linewidth=2)
-plot(showE100 ? ema100 : na, "100 EMA", color=color.new(colE100, 0), linewidth=2)
-plot(showE200 ? ema200 : na, "200 EMA", color=color.new(colE200, 0), linewidth=2)
-// SMAs 5 / 8 / 20 / 50 / 200 / 250 — structural levels (match the scanner). Same lock as the EMAs (emaLock).
+// SMAs 5 / 8 / 20 / 50 / 200 / 250 — structural levels (match the scanner), on the lock above.
 plot(showS5   ? sma5v   : na, "5 SMA",   color=color.new(colS5, 0),   linewidth=1)
 plot(showS8   ? sma8v   : na, "8 SMA",   color=color.new(colS8, 0),   linewidth=1)
 plot(showS20  ? sma20v  : na, "20 SMA",  color=color.new(colS20, 0),  linewidth=4)
@@ -823,15 +801,15 @@ if barstate.islast
         _openLoc = f_openLoc(Lopen, sma8v, sma20v, sma50v, sma200v)
         opnLb := label.new(xR, Lopen, "Open " + str.tostring(Lopen, format.mintick) + (_openLoc == "" ? "" : "  · " + _openLoc), style=label.style_label_left, color=cOpn, textcolor=color.black, size=size.small)
 
-// ── Volume ratio (Zanger-style, time-of-day projection) — DAILY CHART ONLY ──
-// Same math as the standalone "Vol Ratio" indicator: projects where the day's volume will
-// finish from how much has traded by this point vs the average day's cumulative volume by the
-// same time. Needs each chart bar to BE a day + intraday sub-bars, so it only computes on a
-// daily chart (shows "Daily only" otherwise; request.security_lower_tf returns empty when its
-// timeframe isn't lower than the chart, so this stays safe on any TF).
+// ── Volume ratio — PAYLOAD ONLY (settings + display removed in the v2026.12.28.1 cleanup) ──
+// The webhook payloads carry a "volume_ratio" field and the alerts were not to be
+// touched, so the ratio is still computed here at the old defaults — 20-day average,
+// 5-minute intraday bars, time-of-day projection, daily chart only — and read ONLY
+// by the three payload builders below. Nothing draws or displays it.
+vrLen = 20
 VR_MAXB = 300
 vrIsD = timeframe.isdaily
-vrIv  = request.security_lower_tf(syminfo.tickerid, vrLtf, volume)
+vrIv  = request.security_lower_tf(syminfo.tickerid, "5", volume)
 var vrCum   = array.new_float(vrLen * VR_MAXB, 0.0)
 var vrDaySz = array.new_int(vrLen, 0)
 vrSlot = bar_index % vrLen
@@ -862,14 +840,6 @@ vrDayDone = timenow >= time_close
 vrAvgNow  = f_vrAvgCum(vrNn, vrSlot)
 vrLive    = vrNn > 0 and vrAvgNow > 0 ? f_vrCumToday(vrNn) / vrAvgNow * 100 : na
 vrRatio   = not vrIsD ? na : vrDayDone ? (vrAvgFull > 0 ? volume / vrAvgFull * 100 : na) : vrLive
-vrKp      = vrNn - vrPace
-vrAvgPrev = vrKp > 0 ? f_vrAvgCum(vrKp, vrSlot) : na
-vrRatPrev = vrKp > 0 and vrAvgPrev > 0 ? f_vrCumToday(vrKp) / vrAvgPrev * 100 : na
-vrProj    = not na(vrRatio) ? vrAvgFull * vrRatio / 100 : na
-f_vrCat(r) => na(r) ? "Daily only" : r >= 250 ? "EXTREME" : r >= 150 ? "HIGH" : r >= 85 ? "AVERAGE" : r >= 60 ? "LIGHT" : "DRY-UP"
-f_vrCol(r) => na(r) ? color.gray : r >= 250 ? color.fuchsia : r >= 150 ? color.lime : r >= 85 ? color.gray : r >= 60 ? color.yellow : color.aqua
-vrPaceTxt = not vrIsD ? "-" : vrDayDone ? "closed" : na(vrRatPrev) or na(vrLive) ? "-" : vrLive > vrRatPrev ? "▲ rising" : vrLive < vrRatPrev ? "▼ fading" : "flat"
-vrPaceCol = vrPaceTxt == "▲ rising" ? color.lime : vrPaceTxt == "▼ fading" ? color.red : color.gray
 
 // ── Market regime tag (Zanger gate, display only — never blocks a pattern) ──
 // Dan's sequence is market first, stocks second: cash is his #1 position in chop and he only
@@ -1040,80 +1010,4 @@ if showHUD and barstate.islast
     f_row(hud, 7, "Structure", strTxt, strCol)
     f_row(hud, 8, "Plan", planTxt, planCol)
     // © bolofbaba
-// merged section: Anchored VWAP (from standalone script)
-// merged section: inputs, calculations, plots and labels follow
 
-gAV        = "Anchored VWAP"
-showAnch   = input.bool(true, "Show anchored VWAP", group = gAV)
-anchCol    = input.color(color.new(#AA00FF, 0), "Anchored VWAP color", group = gAV)
-showAnchHi = input.bool(true, "Show swing-high AVWAP", group = gAV)
-anchHiCol  = input.color(color.new(#2962FF, 0), "Swing-high AVWAP color", group = gAV)
-anchHiPivLen = input.int(25, "AVWAP-H pivot length", minval = 10, maxval = 60, group = gAV)
-anchMode   = input.string("Last swing low", "Anchor mode", group = gAV, options = ["Last swing low", "Last swing high", "Last earnings", "Highest-volume bar", "Month start"])
-
-gRoll    = "Rolling AVWAP"
-showRoll = input.bool(true, "Show rolling AVWAP", group = gRoll)
-rollCol  = input.color(color.new(#FF9800, 0), "Rolling AVWAP color", group = gRoll)
-
-barsBack = 150
-
-_pivLen = 10
-_pivLo  = ta.pivotlow(low, _pivLen, _pivLen)
-_pivHi  = ta.pivothigh(high, _pivLen, _pivLen)
-var int _swLoBar = na
-var int _swHiBar = na
-if not na(_pivLo)
-    _swLoBar := bar_index - _pivLen
-if not na(_pivHi)
-    _swHiBar := bar_index - _pivLen
-
-_pivHiH = ta.pivothigh(high, anchHiPivLen, anchHiPivLen)
-var int _swHiBarH = na
-if not na(_pivHiH)
-    _swHiBarH := bar_index - anchHiPivLen
-
-_earnVal = request.earnings(syminfo.tickerid, earnings.actual, barmerge.gaps_on, barmerge.lookahead_off)
-var int _earnBar = na
-if not na(_earnVal) and na(_earnVal[1])
-    _earnBar := bar_index
-
-_hvBar = bar_index + ta.highestbars(volume, barsBack)
-_isMonthStart = na(time[1]) or month(time) != month(time[1]) or year(time) != year(time[1])
-var int _monthBar = na
-if _isMonthStart
-    _monthBar := bar_index
-
-int _anchBar = na
-_anchBar := switch anchMode
-    "Last swing high"    => _swHiBar
-    "Last earnings"      => na(_earnBar) ? _swLoBar : _earnBar
-    "Highest-volume bar" => _hvBar
-    "Month start"        => _monthBar
-    => _swLoBar
-
-_anchLen = na(_anchBar) ? 0 : bar_index - _anchBar + 1
-_aPv     = na(_anchBar) ? na : math.sum(hlc3 * volume, _anchLen) / math.max(math.sum(volume, _anchLen), 1e-10)
-anchVWAP = showAnch ? _aPv : na
-plot(anchVWAP, "AVWAP (anchored)", color = anchCol, linewidth = 2)
-var label _anchLbl = na
-if barstate.islast and showAnch and not na(anchVWAP)
-    _anchLbl := label.new(bar_index, anchVWAP, "AVWAP " + str.tostring(anchVWAP, format.mintick), style = label.style_label_left, color = anchCol, textcolor = color.white, size = size.small)
-    label.delete(_anchLbl[1])
-
-_anchHiLen  = na(_swHiBarH) ? 0 : bar_index - _swHiBarH + 1
-_aPvHi      = na(_swHiBarH) ? na : math.sum(hlc3 * volume, _anchHiLen) / math.max(math.sum(volume, _anchHiLen), 1e-10)
-anchVWAPHi  = showAnchHi ? _aPvHi : na
-plot(anchVWAPHi, "AVWAP-H (swing high)", color = anchHiCol, linewidth = 2)
-var label _anchHiLbl = na
-if barstate.islast and showAnchHi and not na(anchVWAPHi)
-    _anchHiLbl := label.new(bar_index, anchVWAPHi, "AVWAP-H " + str.tostring(anchVWAPHi, format.mintick), style = label.style_label_left, color = anchHiCol, textcolor = color.white, size = size.small)
-    label.delete(_anchHiLbl[1])
-
-_hlc     = (high + low + close) / 3
-_sv      = math.sum(volume, barsBack)
-rollVWAP = _sv > 0 ? math.sum(_hlc * volume, barsBack) / _sv : na
-plot(showRoll ? rollVWAP : na, "AVWAP-R (rolling)", color = rollCol, linewidth = 2)
-var label _rollLbl = na
-if barstate.islast and showRoll and not na(rollVWAP)
-    _rollLbl := label.new(bar_index, rollVWAP, "AVWAP-R " + str.tostring(rollVWAP, format.mintick), style = label.style_label_left, color = rollCol, textcolor = color.white, size = size.small)
-    label.delete(_rollLbl[1])
