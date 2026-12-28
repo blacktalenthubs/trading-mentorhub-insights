@@ -1,7 +1,13 @@
 //@version=6
-// Locked Morning 4H — Retest v2026.12.28.1 — version is in the
+// Locked Morning 4H — Retest v2026.12.28.2 — version is in the
 // indicator title too: if the chart legend does not show this
 // exact version, the chart is running an older copy.
+// v2026.12.28.2 (Victor, 2026-12-28): ADDED a 21 EMA LOCKED to
+//   the 5-minute timeframe — fetched from 5-minute bars, so it
+//   draws the 5-minute 21 EMA even on the 15-minute chart,
+//   whatever the chart timeframe is. Its own settings group,
+//   its own uncheck and colour (orange). A plot only — nothing
+//   is gated on it.
 // v2026.12.28.1 (Victor, 2026-12-28): THE LOCKED MORNING 4H
 //   RETEST MODEL, in his words: "lets not roll. we only signal
 //   if the 4h high is retest again. meaning the 4h candle we
@@ -41,7 +47,7 @@
 //   America/New_York. Every line, marker and the HUD can be
 //   unchecked on its own; unchecking hides the display only —
 //   the state machine and the alerts run the same.
-indicator("Locked Morning 4H — Retest v2026.12.28.1", shorttitle = "Locked 4H Retest", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("Locked Morning 4H — Retest v2026.12.28.2", shorttitle = "Locked 4H Retest", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 gL = "Locked morning 4H — the day's two lines"
 showHigh = input.bool(true, "4H HIGH line", group = gL)
@@ -55,6 +61,10 @@ testTol     = input.float(0.3, "Test zone % — the bar's extreme within this % 
 showLongMk  = input.bool(true, "RETEST LONG markers", group = gS)
 showShortMk = input.bool(true, "RETEST SHORT markers", group = gS)
 showReclMk  = input.bool(true, "RECLAIM markers", group = gS)
+
+gM = "21 EMA — locked to the 5-minute timeframe"
+showEma = input.bool(true, "Show the 5-minute 21 EMA", group = gM)
+c_ema   = input.color(color.orange, "21 EMA colour", group = gM)
 
 gD = "Display"
 extendHrs = input.int(2, "Lines end this far past the last bar (hours)", minval = 0, maxval = 96, group = gD, tooltip = "Both lines share one window: from the day's 04:00 ET to this far past the current bar. Every tag sits at that one end, ending its line to the right.")
@@ -123,6 +133,13 @@ f_daySet(string tz, int back) =>
 
 extTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.extended)
 [d0H, d0L, d0T] = request.security(extTkr, "240", f_daySet("America/New_York", 0), lookahead = barmerge.lookahead_on)
+
+// ── The 21 EMA locked to the 5-minute timeframe — fetched from
+//    5-minute bars, so the line is the 5-minute 21 EMA whatever
+//    the chart timeframe is. A plot only: nothing is gated on
+//    the fetched series, its time least of all. ────────────────
+float ema21_5m = request.security(syminfo.tickerid, "5", ta.ema(close, 21))
+plot(showEma ? ema21_5m : na, "5m 21 EMA", color = c_ema, linewidth = 2)
 
 // ── Session clock — regular session only, the sibling's terms ──
 int mo = hour(time, "America/New_York") * 60 + minute(time, "America/New_York")
