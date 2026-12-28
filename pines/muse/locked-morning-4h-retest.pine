@@ -1,7 +1,15 @@
 //@version=6
-// Locked Morning 4H — Retest v2026.12.28.2 — version is in the
+// Locked Morning 4H — Retest v2026.12.28.3 — version is in the
 // indicator title too: if the chart legend does not show this
 // exact version, the chart is running an older copy.
+// v2026.12.28.3 (Victor, 2026-12-28): the 5-minute 21 EMA is
+//   now drawn as a HORIZONTAL FLAT line at its current value —
+//   a level to read price against — not a sloping plot. One
+//   line across the same shared window as the 4H lines, in the
+//   EMA colour, tagged "5M 21 EMA" with the value, the tag
+//   ending its line to the right — the Premarket 4H + ORB
+//   script's flat EMA treatment. The uncheck now hides the
+//   line and its tag together.
 // v2026.12.28.2 (Victor, 2026-12-28): ADDED a 21 EMA LOCKED to
 //   the 5-minute timeframe — fetched from 5-minute bars, so it
 //   draws the 5-minute 21 EMA even on the 15-minute chart,
@@ -47,7 +55,7 @@
 //   America/New_York. Every line, marker and the HUD can be
 //   unchecked on its own; unchecking hides the display only —
 //   the state machine and the alerts run the same.
-indicator("Locked Morning 4H — Retest v2026.12.28.2", shorttitle = "Locked 4H Retest", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("Locked Morning 4H — Retest v2026.12.28.3", shorttitle = "Locked 4H Retest", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 gL = "Locked morning 4H — the day's two lines"
 showHigh = input.bool(true, "4H HIGH line", group = gL)
@@ -135,11 +143,14 @@ extTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.extended)
 [d0H, d0L, d0T] = request.security(extTkr, "240", f_daySet("America/New_York", 0), lookahead = barmerge.lookahead_on)
 
 // ── The 21 EMA locked to the 5-minute timeframe — fetched from
-//    5-minute bars, so the line is the 5-minute 21 EMA whatever
-//    the chart timeframe is. A plot only: nothing is gated on
-//    the fetched series, its time least of all. ────────────────
+//    5-minute bars, so the value is the 5-minute 21 EMA whatever
+//    the chart timeframe is. Nothing is gated on the fetched
+//    series, its time least of all. It is NOT plotted: it is
+//    drawn below as ONE horizontal flat line at its current
+//    value, in the same draw pass and shared window as the 4H
+//    lines — the Premarket 4H + ORB script's flat EMA
+//    treatment. ────────────────────────────────────────────────
 float ema21_5m = request.security(syminfo.tickerid, "5", ta.ema(close, 21))
-plot(showEma ? ema21_5m : na, "5m 21 EMA", color = c_ema, linewidth = 2)
 
 // ── Session clock — regular session only, the sibling's terms ──
 int mo = hour(time, "America/New_York") * 60 + minute(time, "America/New_York")
@@ -241,6 +252,12 @@ if barstate.islast
         string tagL = "4H LOW " + str.tostring(d0L, format.mintick) + (lRole == 1 ? " · RESISTANCE" : "")
         array.push(_ln, line.new(tWin0, d0L, tWin1, d0L, xloc = xloc.bar_time, color = c_low, width = widthLvl))
         array.push(_lb, label.new(tWin1, d0L, tagL, xloc = xloc.bar_time, style = label.style_label_right, color = c_low, textcolor = f_txtcol(c_low), size = f_tagsize(tagSize)))
+    // The flat 5-minute 21 EMA line — the same shared window as
+    // the 4H lines, at the EMA's current value, its tag ending
+    // the line to the right on its own level.
+    if showEma and not na(ema21_5m) and ema21_5m > 0
+        array.push(_ln, line.new(tWin0, ema21_5m, tWin1, ema21_5m, xloc = xloc.bar_time, color = c_ema, width = 2))
+        array.push(_lb, label.new(tWin1, ema21_5m, "5M 21 EMA " + str.tostring(ema21_5m, format.mintick), xloc = xloc.bar_time, style = label.style_label_right, color = c_ema, textcolor = f_txtcol(c_ema), size = f_tagsize(tagSize)))
 
 // ── HUD — plain words: each line's role right now, and whether
 //    a retest has signalled today. Bottom right by default. ────
