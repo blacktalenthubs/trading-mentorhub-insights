@@ -1,14 +1,23 @@
 //@version=6
-// Day / Week Levels + ORB Mid v2026.12.28.1 — version is in the
+// Day / Week Levels + ORB Mid v2026.12.28.2 — version is in the
 // indicator title too: if the chart legend does not show this
 // exact version, the chart is running an older copy.
+// v2026.12.28.2 (Victor, 2026-12-28: "when i go to 4h it seems
+//   wrong pdh. but on 15mins it picks the right pdl"): the levels
+//   were fetched on the regular-session ticker, so on his 24h
+//   charts the lines sat inside the overnight extremes the chart
+//   actually shows. The levels now fetch on the chart's OWN
+//   ticker (syminfo.tickerid) — the 4h-candle-close pattern his
+//   24h charts already run: on a regular chart the levels are the
+//   RTH day / week exactly as before, and on a 24h chart they are
+//   the full-tape day / week, matching the candles on screen.
 // v2026.12.28.1 (Victor, 2026-12-28: "give me a pine only pdl,
 //   pdh, pwl, pwh, and orb midpoint. All confluence with
 //   sma(5,10,21,50,100,200,250)"): FIVE LINES ONLY — PDH, PDL,
 //   PWH, PWL and the ORB MIDPOINT. Nothing else draws.
-//   • LEVELS: prior day / prior week high and low from the
-//     regular session, settled [1] + lookahead_on — the merged
-//     Premarket 4H + ORB fetches, flat all day, non-repainting.
+//   • LEVELS: prior day / prior week high and low on the chart's
+//     own session, settled [1] + lookahead_on — flat all day,
+//     non-repainting, and always the day / week the chart shows.
 //   • ORB MID: the midpoint of the opening range (window setting,
 //     default 15 minutes from the 09:30 ET open), locked when the
 //     window ends — the merged script's ORB machine, minus the
@@ -28,7 +37,7 @@
 //     line's own level.
 //   • Every level and every SMA guest can be unchecked on its
 //     own. Display only, no alerts. Intraday chart.
-indicator("Day / Week Levels + ORB Mid · v2026.12.28.1", shorttitle = "Levels + ORB Mid", overlay = true, max_lines_count = 500, max_labels_count = 500)
+indicator("Day / Week Levels + ORB Mid · v2026.12.28.2", shorttitle = "Levels + ORB Mid", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
 gL = "Levels"
 showPdh = input.bool(true, "PDH — prior day high", group = gL)
@@ -61,10 +70,12 @@ tagSize = input.string("Small", "Tag text size", options = ["Tiny", "Small", "No
 f_txtcol(color c) => (color.r(c) * 0.299 + color.g(c) * 0.587 + color.b(c) * 0.114) > 150 ? color.black : color.white
 f_tagsize(string s) => s == "Tiny" ? size.tiny : s == "Small" ? size.small : s == "Large" ? size.large : s == "Huge" ? size.huge : size.normal
 
-// ── Levels — settled [1] + lookahead_on, regular session ────────
-rthTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
-[pdH, pdL] = request.security(rthTkr, "D", [high[1], low[1]], lookahead = barmerge.lookahead_on)
-[pwH, pwL] = request.security(rthTkr, "W", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+// ── Levels — settled [1] + lookahead_on, on the chart's own
+//    ticker, so the day / week is the one the chart is showing
+//    (the 4h-candle-close pattern): RTH levels on a regular
+//    chart, full-tape levels on a 24h chart. ─────────────────────
+[pdH, pdL] = request.security(syminfo.tickerid, "D", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+[pwH, pwL] = request.security(syminfo.tickerid, "W", [high[1], low[1]], lookahead = barmerge.lookahead_on)
 [s5, s10, s21, s50, s100, s200, s250] = request.security(syminfo.tickerid, "D", [ta.sma(close, 5)[1], ta.sma(close, 10)[1], ta.sma(close, 21)[1], ta.sma(close, 50)[1], ta.sma(close, 100)[1], ta.sma(close, 200)[1], ta.sma(close, 250)[1]], lookahead = barmerge.lookahead_on)
 
 // ── ORB session clock — the merged script's machine, unchanged ──
