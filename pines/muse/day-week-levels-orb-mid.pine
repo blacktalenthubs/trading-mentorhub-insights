@@ -1,0 +1,245 @@
+//@version=6
+// Day / Week Levels + ORB Mid v2026.12.28.1 — version is in the
+// indicator title too: if the chart legend does not show this
+// exact version, the chart is running an older copy.
+// v2026.12.28.1 (Victor, 2026-12-28: "give me a pine only pdl,
+//   pdh, pwl, pwh, and orb midpoint. All confluence with
+//   sma(5,10,21,50,100,200,250)"): FIVE LINES ONLY — PDH, PDL,
+//   PWH, PWL and the ORB MIDPOINT. Nothing else draws.
+//   • LEVELS: prior day / prior week high and low from the
+//     regular session, settled [1] + lookahead_on — the merged
+//     Premarket 4H + ORB fetches, flat all day, non-repainting.
+//   • ORB MID: the midpoint of the opening range (window setting,
+//     default 15 minutes from the 09:30 ET open), locked when the
+//     window ends — the merged script's ORB machine, minus the
+//     HIGH / LOW lines, the signals and the VWAP.
+//   • CONFLUENCE — the prior-week-levels-5w house format: levels
+//     within ± the band % of each other fuse into ONE line on the
+//     member nearest price, the tag names every member joined
+//     with " + " plus a " ·×N" count, and the fused line draws
+//     +2 thicker. The seven daily SMAs (5 / 10 / 21 / 50 / 100 /
+//     200 / 250, settled [1]) never draw on their own — an SMA
+//     within the band of a line joins that line's tag and count,
+//     and each SMA is named on exactly one line: the closest one.
+//   • LINES AND TAGS — the settled treatment: every line shares
+//     ONE window (today 04:00 ET to a few hours past the last
+//     bar, default 2), and every tag is a label_right sitting at
+//     that shared end, terminating its line to the right on the
+//     line's own level.
+//   • Every level and every SMA guest can be unchecked on its
+//     own. Display only, no alerts. Intraday chart.
+indicator("Day / Week Levels + ORB Mid · v2026.12.28.1", shorttitle = "Levels + ORB Mid", overlay = true, max_lines_count = 500, max_labels_count = 500)
+
+gL = "Levels"
+showPdh = input.bool(true, "PDH — prior day high", group = gL)
+showPdl = input.bool(true, "PDL — prior day low", group = gL)
+showPwh = input.bool(true, "PWH — prior week high", group = gL)
+showPwl = input.bool(true, "PWL — prior week low", group = gL)
+widthLvl = input.int(2, "Level line width", minval = 1, maxval = 10, group = gL)
+c_pd = input.color(color.black, "PDH / PDL colour", group = gL)
+c_pw = input.color(color.new(color.black, 40), "PWH / PWL colour", group = gL)
+
+gO = "ORB midpoint"
+orbMins = input.int(15, "ORB window (minutes)", options = [5, 15, 30, 60], group = gO, tooltip = "The opening range is the session's first N minutes from the 09:30 ET open. The MID locks when the window ends: 15 = 09:45 ET.")
+showMid = input.bool(true, "ORB MID line", group = gO)
+c_mid = input.color(color.black, "ORB MID colour", group = gO)
+
+gC = "Confluence"
+confPct = input.float(0.4, "Levels and SMAs within ± % join one line", minval = 0.05, maxval = 3, step = 0.05, group = gC, tooltip = "Levels closer than this % to each other draw as ONE line tagged with every name. An SMA closer than this % to a line joins that line's tag — the closest line only.") / 100.0
+enS5   = input.bool(true, "5",   inline = "sm1", group = gC)
+enS10  = input.bool(true, "10",  inline = "sm1", group = gC)
+enS21  = input.bool(true, "21",  inline = "sm1", group = gC)
+enS50  = input.bool(true, "50",  inline = "sm2", group = gC)
+enS100 = input.bool(true, "100", inline = "sm2", group = gC)
+enS200 = input.bool(true, "200", inline = "sm3", group = gC)
+enS250 = input.bool(true, "250", inline = "sm3", group = gC)
+
+gD = "Display"
+extendAll = input.int(2, "All lines end this far past the last bar (hours)", minval = 0, maxval = 96, group = gD, tooltip = "Every line shares one window: from today 04:00 ET to this far past the current bar. Every tag sits at that one end, ending its line to the right.")
+tagSize = input.string("Small", "Tag text size", options = ["Tiny", "Small", "Normal", "Large", "Huge"], group = gD)
+
+f_txtcol(color c) => (color.r(c) * 0.299 + color.g(c) * 0.587 + color.b(c) * 0.114) > 150 ? color.black : color.white
+f_tagsize(string s) => s == "Tiny" ? size.tiny : s == "Small" ? size.small : s == "Large" ? size.large : s == "Huge" ? size.huge : size.normal
+
+// ── Levels — settled [1] + lookahead_on, regular session ────────
+rthTkr = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
+[pdH, pdL] = request.security(rthTkr, "D", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+[pwH, pwL] = request.security(rthTkr, "W", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+[s5, s10, s21, s50, s100, s200, s250] = request.security(syminfo.tickerid, "D", [ta.sma(close, 5)[1], ta.sma(close, 10)[1], ta.sma(close, 21)[1], ta.sma(close, 50)[1], ta.sma(close, 100)[1], ta.sma(close, 200)[1], ta.sma(close, 250)[1]], lookahead = barmerge.lookahead_on)
+
+// ── ORB session clock — the merged script's machine, unchanged ──
+int mo = hour(time, "America/New_York") * 60 + minute(time, "America/New_York")
+int orbEnd = 570 + orbMins                 // 09:30 ET + the window
+bool inOrb = mo >= 570 and mo < orbEnd     // the opening-range window
+bool inRth = mo >= 570 and mo < 960        // 09:30–16:00 ET
+int dayKey = year(time, "America/New_York") * 10000 + month(time, "America/New_York") * 100 + dayofmonth(time, "America/New_York")
+
+// ── ORB day state — reset on the first regular-session bar of a
+//    day. The (na(x) or x != value) guard is the settled pattern.
+var int   sessDay = na
+var float runH    = na
+var float runL    = na
+var bool  locked  = false
+var float orbM    = na
+
+if inRth and (na(sessDay) or sessDay != dayKey)
+    sessDay := dayKey
+    runH    := na
+    runL    := na
+    locked  := false
+    orbM    := na
+
+// ── Build the range inside the window, lock the MID at the end ──
+if inOrb
+    runH := na(runH) ? high : math.max(runH, high)
+    runL := na(runL) ? low : math.min(runL, low)
+if inRth and not inOrb and not locked and not na(runH) and not na(runL)
+    orbM   := (runH + runL) / 2.0
+    locked := true
+
+// ── Draw — ONE coordinated pass on the last bar (delete-then-
+//    redraw, the house pattern). Hosts: the five levels. Hosts
+//    within the band of a cluster's first member fuse into that
+//    cluster; the cluster's line sits on the member nearest
+//    price. Each SMA guest then joins the ONE cluster whose
+//    member sits closest to it inside the band. ──────────────────
+var line[]  _ln = array.new_line()
+var label[] _lb = array.new_label()
+if barstate.islast
+    if array.size(_ln) > 0
+        for i = 0 to array.size(_ln) - 1
+            line.delete(array.get(_ln, i))
+        array.clear(_ln)
+    if array.size(_lb) > 0
+        for i = 0 to array.size(_lb) - 1
+            label.delete(array.get(_lb, i))
+        array.clear(_lb)
+    // One window for every line: today 04:00 ET to the shared end
+    int tWin0 = timestamp("America/New_York", year(time, "America/New_York"), month(time, "America/New_York"), dayofmonth(time, "America/New_York"), 4, 0)
+    int tWin1 = time_close + extendAll * 3600 * 1000
+    // The hosts, in a fixed order
+    float[]  hv    = array.new_float()
+    string[] hn    = array.new_string()
+    color[]  hCol  = array.new_color()
+    bool[]   hDash = array.new_bool()
+    if showPdh and not na(pdH) and pdH > 0
+        array.push(hv, pdH)
+        array.push(hn, "PDH")
+        array.push(hCol, c_pd)
+        array.push(hDash, false)
+    if showPdl and not na(pdL) and pdL > 0
+        array.push(hv, pdL)
+        array.push(hn, "PDL")
+        array.push(hCol, c_pd)
+        array.push(hDash, false)
+    if showPwh and not na(pwH) and pwH > 0
+        array.push(hv, pwH)
+        array.push(hn, "PWH")
+        array.push(hCol, c_pw)
+        array.push(hDash, false)
+    if showPwl and not na(pwL) and pwL > 0
+        array.push(hv, pwL)
+        array.push(hn, "PWL")
+        array.push(hCol, c_pw)
+        array.push(hDash, false)
+    if showMid and locked and not na(orbM) and orbM > 0
+        array.push(hv, orbM)
+        array.push(hn, "ORB MID")
+        array.push(hCol, c_mid)
+        array.push(hDash, true)
+    // The SMA guests
+    float[]  gv = array.new_float()
+    string[] gn = array.new_string()
+    if enS5 and not na(s5) and s5 > 0
+        array.push(gv, s5)
+        array.push(gn, "5 SMA")
+    if enS10 and not na(s10) and s10 > 0
+        array.push(gv, s10)
+        array.push(gn, "10 SMA")
+    if enS21 and not na(s21) and s21 > 0
+        array.push(gv, s21)
+        array.push(gn, "21 SMA")
+    if enS50 and not na(s50) and s50 > 0
+        array.push(gv, s50)
+        array.push(gn, "50 SMA")
+    if enS100 and not na(s100) and s100 > 0
+        array.push(gv, s100)
+        array.push(gn, "100 SMA")
+    if enS200 and not na(s200) and s200 > 0
+        array.push(gv, s200)
+        array.push(gn, "200 SMA")
+    if enS250 and not na(s250) and s250 > 0
+        array.push(gv, s250)
+        array.push(gn, "250 SMA")
+    int nH = array.size(hv)
+    if nH > 0
+        // Cluster the hosts: a host joins the cluster of the first
+        // unclaimed host within the band of it
+        int[] hCl = array.new_int()
+        for i = 0 to nH - 1
+            array.push(hCl, -1)
+        string[] clName   = array.new_string()
+        int[]    clCount  = array.new_int()
+        float[]  clAnchor = array.new_float()
+        color[]  clCol    = array.new_color()
+        bool[]   clDash   = array.new_bool()
+        int nC = 0
+        for i = 0 to nH - 1
+            if array.get(hCl, i) == -1
+                float seed = array.get(hv, i)
+                string cName = array.get(hn, i)
+                int cCnt = 1
+                float cAnch = seed
+                float cAnchD = math.abs(close - seed)
+                color cCol = array.get(hCol, i)
+                bool cDash = array.get(hDash, i)
+                array.set(hCl, i, nC)
+                if i < nH - 1
+                    for j = i + 1 to nH - 1
+                        if array.get(hCl, j) == -1
+                            float vj = array.get(hv, j)
+                            if math.abs(vj - seed) / seed <= confPct
+                                array.set(hCl, j, nC)
+                                cName := cName + " + " + array.get(hn, j)
+                                cCnt += 1
+                                if math.abs(close - vj) < cAnchD
+                                    cAnch := vj
+                                    cAnchD := math.abs(close - vj)
+                                    cCol := array.get(hCol, j)
+                                    cDash := array.get(hDash, j)
+                array.push(clName, cName)
+                array.push(clCount, cCnt)
+                array.push(clAnchor, cAnch)
+                array.push(clCol, cCol)
+                array.push(clDash, cDash)
+                nC += 1
+        // Each SMA guest joins the one cluster whose member is
+        // closest to it inside the band — named exactly once
+        if array.size(gv) > 0 and nC > 0
+            for k = 0 to array.size(gv) - 1
+                float gVal = array.get(gv, k)
+                int bestC = -1
+                float bestD = 1e9
+                for c = 0 to nC - 1
+                    float dMin = 1e9
+                    for i = 0 to nH - 1
+                        if array.get(hCl, i) == c
+                            float hp = array.get(hv, i)
+                            float d = math.abs(gVal - hp) / hp
+                            if d < dMin
+                                dMin := d
+                    if dMin <= confPct and dMin < bestD
+                        bestC := c
+                        bestD := dMin
+                if bestC >= 0
+                    array.set(clName, bestC, array.get(clName, bestC) + " + " + array.get(gn, k))
+                    array.set(clCount, bestC, array.get(clCount, bestC) + 1)
+        // Draw the clusters with their tags
+        for c = 0 to nC - 1
+            float anch = array.get(clAnchor, c)
+            int cnt = array.get(clCount, c)
+            string tag = array.get(clName, c) + (cnt > 1 ? " ·×" + str.tostring(cnt) : "") + " " + str.tostring(anch, format.mintick)
+            int w = cnt > 1 ? widthLvl + 2 : widthLvl
+            color cc = array.get(clCol, c)
+            array.push(_ln, line.new(tWin0, anch, tWin1, anch, xloc = xloc.bar_time, color = cc, width = w, style = array.get(clDash, c) ? line.style_dashed : line.style_solid))
+            array.push(_lb, label.new(tWin1, anch, tag, xloc = xloc.bar_time, style = label.style_label_right, color = cc, textcolor = f_txtcol(cc), size = f_tagsize(tagSize)))
