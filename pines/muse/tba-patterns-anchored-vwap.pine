@@ -1,5 +1,7 @@
 //@version=5
-// TBA Patterns + SMA — v2026.12.28.1
+// TBA Patterns + SMA — v2026.12.28.2
+// v2026.12.28.2 — weekly 8 / 20 SMA plots removed (Victor, 2026-12-28) and
+// the HUD now defaults to Bottom Right. Nothing else changed.
 // v2026.12.28.1 — CLEANUP (Victor, 2026-12-28): the EMAs, the anchored /
 // rolling VWAP section, and the volume-ratio settings + display are REMOVED.
 // What is left is the SMA set (5 / 8 / 20 / 50 / 200 / 250), the TBA engine
@@ -41,7 +43,7 @@
 // v2026.10.28.1 — added the SMA support webhook family (8/21/50 daily SMA
 // support, rules swing_sma<N>_support) next to the TBA breakout hook, for
 // Victor's Pine-vs-scanner evaluation. No dedup in the Pine by design.
-indicator("TBA Patterns + SMA v2026.12.28.1", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
+indicator("TBA Patterns + SMA v2026.12.28.2", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
 
 g1 = "Swings"
 pivLen  = input.int(5, "Swing pivot length", minval=2, group=g1)
@@ -118,7 +120,7 @@ holdBars = input.int(5, "Keep showing pattern after breakout (bars)", group=g5)
 maxRisk  = input.float(8.0, "Max stop distance below TBA %", group=g5) / 100
 reqTrend = input.bool(false, "Only detect above rising 50 SMA", group=g5)
 showHUD  = input.bool(true, "Show HUD", group=g5)
-hudPos   = input.string("Top Right", "HUD position", options=["Top Right", "Middle Right", "Bottom Right", "Top Left", "Bottom Left"], group=g5)
+hudPos   = input.string("Bottom Right", "HUD position", options=["Top Right", "Middle Right", "Bottom Right", "Top Left", "Bottom Left"], group=g5)
 hudSize  = input.string("Large", "HUD text size", options=["Small", "Normal", "Large", "Huge"], group=g5)
 
 gS = "SMAs (5 / 8 / 20 / 50 / 200 / 250)"
@@ -597,11 +599,6 @@ _ytdPct  = not na(_ytdOpen) and _ytdOpen > 0 and not na(close) ? (close - _ytdOp
 // safe: a day's open is fixed at the bar's start, so it's known, not future data.
 Lopen = request.security(syminfo.tickerid, "D", open, lookahead=barmerge.lookahead_on)
 
-// Weekly 8 / 20 SMA — pulled from the WEEKLY series so they're identical on any chart TF
-// (lookahead_off = non-repainting; the forming week updates the value, like a normal MA overlay).
-wSma8  = request.security(syminfo.tickerid, "W", ta.sma(close, 8),  lookahead=barmerge.lookahead_off)
-wSma20 = request.security(syminfo.tickerid, "W", ta.sma(close, 20), lookahead=barmerge.lookahead_off)
-
 brk   = crossUp and rvol >= volMult
 brkIn = crossIn and rvol >= volMult
 plotshape(brk, "Breakout on volume", shape.triangleup, location.belowbar, color.lime, size=size.small)
@@ -705,18 +702,6 @@ yPst = input.string("dashed", "", options = ["solid", "dashed", "dotted"], inlin
 // Shared extent so every level draws the SAME length (left lookback + right extension, in bars).
 lnBack = input.int(60, "Line length ← bars", minval = 5, maxval = 300, inline = "LX", group = gLn)
 lnFwd  = input.int(3, "→ bars", minval = 0, maxval = 100, inline = "LX", group = gLn)
-
-// ── Weekly SMAs — locked to the WEEKLY timeframe, so they show on any chart TF (catches the
-// strong-trend names that ride the weekly 8 and never dip to the 20, e.g. today's SPY). ──
-gWk   = "Weekly SMAs"
-shW8  = input.bool(false, "Weekly 8 SMA",  inline = "W8", group = gWk)
-cW8   = input.color(#AB47BC, "", inline = "W8", group = gWk)
-wW8   = input.int(2, "w", minval = 1, maxval = 6, inline = "W8", group = gWk)
-shW20 = input.bool(false, "Weekly 20 SMA", inline = "W20", group = gWk)
-cW20  = input.color(#42A5F5, "", inline = "W20", group = gWk)
-wW20  = input.int(2, "w", minval = 1, maxval = 6, inline = "W20", group = gWk)
-plot(shW8  and not na(wSma8)  ? wSma8  : na, "Weekly 8 SMA",  color = cW8,  linewidth = wW8)
-plot(shW20 and not na(wSma20) ? wSma20 : na, "Weekly 20 SMA", color = cW20, linewidth = wW20)
 
 // Lines
 var line  tbaLn = na
