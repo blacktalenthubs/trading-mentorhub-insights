@@ -1,5 +1,9 @@
 //@version=5
-// TBA Patterns + Anchored VWAP — Flat SMA — v2026.12.29.1
+// TBA Patterns + Anchored VWAP — Flat SMA — v2026.12.29.2
+// v2026.12.29.2 — ADDED the prior-period levels as drawn lines (Victor,
+// 2026-12-29): PDH / PDL (daily), PWH / PWL (weekly), PMH / PML (monthly) —
+// the same completed-period values the level webhook already fires on,
+// each with its own Line styles row (L10–L15). Nothing else changed.
 // v2026.12.29.1 — NEW PINE (Victor, 2026-12-29): a copy of TBA Patterns +
 // Anchored VWAP v2026.12.02.1 with ONE change — the SMAs (5 / 8 / 20 / 50 /
 // 200 / 250) draw as FLAT HORIZONTAL lines at their current value, in the
@@ -41,7 +45,7 @@
 // v2026.10.28.1 — added the SMA support webhook family (8/21/50 daily SMA
 // support, rules swing_sma<N>_support) next to the TBA breakout hook, for
 // Victor's Pine-vs-scanner evaluation. No dedup in the Pine by design.
-indicator("TBA Patterns + Anchored VWAP (Flat SMA) v2026.12.29.1", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
+indicator("TBA Patterns + Anchored VWAP (Flat SMA) v2026.12.29.2", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
 
 g1 = "Swings"
 pivLen  = input.int(5, "Swing pivot length", minval=2, group=g1)
@@ -728,6 +732,30 @@ shPst = input.bool(true, "Past TBA", inline = "L9", group = gLn)
 cPst = input.color(color.new(color.gray, 35), "", inline = "L9", group = gLn)
 wPst = input.int(2, "w", minval = 1, maxval = 6, inline = "L9", group = gLn)
 yPst = input.string("dashed", "", options = ["solid", "dashed", "dotted"], inline = "L9", group = gLn)
+shPDH = input.bool(true, "PDH", inline = "L10", group = gLn)
+cPDH = input.color(#F5F5F5, "", inline = "L10", group = gLn)
+wPDH = input.int(1, "w", minval = 1, maxval = 6, inline = "L10", group = gLn)
+yPDH = input.string("solid",  "", options = ["solid", "dashed", "dotted"], inline = "L10", group = gLn)
+shPDL = input.bool(true, "PDL", inline = "L11", group = gLn)
+cPDL = input.color(#F5F5F5, "", inline = "L11", group = gLn)
+wPDL = input.int(1, "w", minval = 1, maxval = 6, inline = "L11", group = gLn)
+yPDL = input.string("solid",  "", options = ["solid", "dashed", "dotted"], inline = "L11", group = gLn)
+shPWH = input.bool(true, "PWH", inline = "L12", group = gLn)
+cPWH = input.color(#42A5F5, "", inline = "L12", group = gLn)
+wPWH = input.int(1, "w", minval = 1, maxval = 6, inline = "L12", group = gLn)
+yPWH = input.string("dashed",  "", options = ["solid", "dashed", "dotted"], inline = "L12", group = gLn)
+shPWL = input.bool(true, "PWL", inline = "L13", group = gLn)
+cPWL = input.color(#42A5F5, "", inline = "L13", group = gLn)
+wPWL = input.int(1, "w", minval = 1, maxval = 6, inline = "L13", group = gLn)
+yPWL = input.string("dashed",  "", options = ["solid", "dashed", "dotted"], inline = "L13", group = gLn)
+shPMH = input.bool(true, "PMH", inline = "L14", group = gLn)
+cPMH = input.color(#AB47BC, "", inline = "L14", group = gLn)
+wPMH = input.int(1, "w", minval = 1, maxval = 6, inline = "L14", group = gLn)
+yPMH = input.string("dotted",  "", options = ["solid", "dashed", "dotted"], inline = "L14", group = gLn)
+shPML = input.bool(true, "PML", inline = "L15", group = gLn)
+cPML = input.color(#AB47BC, "", inline = "L15", group = gLn)
+wPML = input.int(1, "w", minval = 1, maxval = 6, inline = "L15", group = gLn)
+yPML = input.string("dotted",  "", options = ["solid", "dashed", "dotted"], inline = "L15", group = gLn)
 // Shared extent so every level draws the SAME length (left lookback + right extension, in bars).
 lnBack = input.int(60, "Line length ← bars", minval = 5, maxval = 300, inline = "LX", group = gLn)
 lnFwd  = input.int(3, "→ bars", minval = 0, maxval = 100, inline = "LX", group = gLn)
@@ -743,6 +771,16 @@ cW20  = input.color(#42A5F5, "", inline = "W20", group = gWk)
 wW20  = input.int(2, "w", minval = 1, maxval = 6, inline = "W20", group = gWk)
 plot(shW8  and not na(wSma8)  ? wSma8  : na, "Weekly 8 SMA",  color = cW8,  linewidth = wW8)
 plot(shW20 and not na(wSma20) ? wSma20 : na, "Weekly 20 SMA", color = cW20, linewidth = wW20)
+
+// Prior-period levels — the completed day / week / month high + low ([1] +
+// lookahead_on, fixed all period). The level webhook below fires on these same
+// values; the fetches sit up here so the Lines pass can draw them.
+lvlPdh = request.security(syminfo.tickerid, "D", high[1], lookahead=barmerge.lookahead_on)
+lvlPdl = request.security(syminfo.tickerid, "D", low[1],  lookahead=barmerge.lookahead_on)
+lvlPwh = request.security(syminfo.tickerid, "W", high[1], lookahead=barmerge.lookahead_on)
+lvlPwl = request.security(syminfo.tickerid, "W", low[1],  lookahead=barmerge.lookahead_on)
+lvlPmh = request.security(syminfo.tickerid, "M", high[1], lookahead=barmerge.lookahead_on)
+lvlPml = request.security(syminfo.tickerid, "M", low[1],  lookahead=barmerge.lookahead_on)
 
 // Lines
 var line  tbaLn = na
@@ -775,6 +813,18 @@ var label s20Lb  = na
 var label s50Lb  = na
 var label s200Lb = na
 var label s250Lb = na
+var line  pdhLn = na
+var line  pdlLn = na
+var line  pwhLn = na
+var line  pwlLn = na
+var line  pmhLn = na
+var line  pmlLn = na
+var label pdhLb = na
+var label pdlLb = na
+var label pwhLb = na
+var label pwlLb = na
+var label pmhLb = na
+var label pmlLb = na
 if barstate.islast
     line.delete(s5Ln)
     line.delete(s8Ln)
@@ -782,6 +832,12 @@ if barstate.islast
     line.delete(s50Ln)
     line.delete(s200Ln)
     line.delete(s250Ln)
+    line.delete(pdhLn)
+    line.delete(pdlLn)
+    line.delete(pwhLn)
+    line.delete(pwlLn)
+    line.delete(pmhLn)
+    line.delete(pmlLn)
     line.delete(tbaLn)
     line.delete(fmrLn)
     line.delete(pstLn)
@@ -797,6 +853,12 @@ if barstate.islast
     label.delete(s50Lb)
     label.delete(s200Lb)
     label.delete(s250Lb)
+    label.delete(pdhLb)
+    label.delete(pdlLb)
+    label.delete(pwhLb)
+    label.delete(pwlLb)
+    label.delete(pmhLb)
+    label.delete(pmlLb)
     label.delete(tbaLb)
     label.delete(fmrLb)
     label.delete(pstLb)
@@ -870,6 +932,25 @@ if barstate.islast
     if showS250 and not na(sma250v)
         s250Ln := line.new(xL, sma250v, xR, sma250v, color=colS250, width=4)
         s250Lb := label.new(xR, sma250v, "250 SMA " + str.tostring(sma250v, format.mintick), style=label.style_label_left, color=colS250, textcolor=color.white, size=size.small)
+    // Prior-period levels — daily / weekly / monthly, same values as the webhook.
+    if shPDH and not na(lvlPdh)
+        pdhLn := line.new(xL, lvlPdh, xR, lvlPdh, color=cPDH, width=wPDH, style=f_lstyle(yPDH))
+        pdhLb := label.new(xR, lvlPdh, "PDH " + str.tostring(lvlPdh, format.mintick), style=label.style_label_left, color=cPDH, textcolor=color.black, size=size.small)
+    if shPDL and not na(lvlPdl)
+        pdlLn := line.new(xL, lvlPdl, xR, lvlPdl, color=cPDL, width=wPDL, style=f_lstyle(yPDL))
+        pdlLb := label.new(xR, lvlPdl, "PDL " + str.tostring(lvlPdl, format.mintick), style=label.style_label_left, color=cPDL, textcolor=color.black, size=size.small)
+    if shPWH and not na(lvlPwh)
+        pwhLn := line.new(xL, lvlPwh, xR, lvlPwh, color=cPWH, width=wPWH, style=f_lstyle(yPWH))
+        pwhLb := label.new(xR, lvlPwh, "PWH " + str.tostring(lvlPwh, format.mintick), style=label.style_label_left, color=cPWH, textcolor=color.white, size=size.small)
+    if shPWL and not na(lvlPwl)
+        pwlLn := line.new(xL, lvlPwl, xR, lvlPwl, color=cPWL, width=wPWL, style=f_lstyle(yPWL))
+        pwlLb := label.new(xR, lvlPwl, "PWL " + str.tostring(lvlPwl, format.mintick), style=label.style_label_left, color=cPWL, textcolor=color.white, size=size.small)
+    if shPMH and not na(lvlPmh)
+        pmhLn := line.new(xL, lvlPmh, xR, lvlPmh, color=cPMH, width=wPMH, style=f_lstyle(yPMH))
+        pmhLb := label.new(xR, lvlPmh, "PMH " + str.tostring(lvlPmh, format.mintick), style=label.style_label_left, color=cPMH, textcolor=color.white, size=size.small)
+    if shPML and not na(lvlPml)
+        pmlLn := line.new(xL, lvlPml, xR, lvlPml, color=cPML, width=wPML, style=f_lstyle(yPML))
+        pmlLb := label.new(xR, lvlPml, "PML " + str.tostring(lvlPml, format.mintick), style=label.style_label_left, color=cPML, textcolor=color.white, size=size.small)
 
 // ── Volume ratio (Zanger-style, time-of-day projection) — DAILY CHART ONLY ──
 // Same math as the standalone "Vol Ratio" indicator: projects where the day's volume will
@@ -994,12 +1075,6 @@ showLvlHook = input.bool(true, "Send level signals to the swing webhook", group=
 lvlTol      = input.float(0.3, "Retest tolerance % (low within this above the level)", minval=0.05, step=0.05, group=g15) / 100
 lvlLook     = input.int(8, "Reclaim dip lookback (bars)", minval=2, maxval=40, group=g15)
 
-lvlPdh = request.security(syminfo.tickerid, "D", high[1], lookahead=barmerge.lookahead_on)
-lvlPdl = request.security(syminfo.tickerid, "D", low[1],  lookahead=barmerge.lookahead_on)
-lvlPwh = request.security(syminfo.tickerid, "W", high[1], lookahead=barmerge.lookahead_on)
-lvlPwl = request.security(syminfo.tickerid, "W", low[1],  lookahead=barmerge.lookahead_on)
-lvlPmh = request.security(syminfo.tickerid, "M", high[1], lookahead=barmerge.lookahead_on)
-lvlPml = request.security(syminfo.tickerid, "M", low[1],  lookahead=barmerge.lookahead_on)
 dayOpen = request.security(syminfo.tickerid, "D", open)
 
 f_lvlMsg(string rule, float stopPx, string note) =>
