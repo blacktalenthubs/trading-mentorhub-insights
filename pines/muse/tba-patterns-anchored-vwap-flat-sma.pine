@@ -1,0 +1,1167 @@
+//@version=5
+// TBA Patterns + Anchored VWAP — Flat SMA — v2026.12.29.1
+// v2026.12.29.1 — NEW PINE (Victor, 2026-12-29): a copy of TBA Patterns +
+// Anchored VWAP v2026.12.02.1 with ONE change — the SMAs (5 / 8 / 20 / 50 /
+// 200 / 250) draw as FLAT HORIZONTAL lines at their current value, in the
+// same shared line window and with the same tag treatment as the TBA levels,
+// instead of sloping plots. Read them like levels. Everything else — the
+// EMAs, the TBA engine, the anchored VWAPs, the levels, the HUD, the
+// settings, and the webhook alerts — is identical to v2026.12.02.1.
+// ── History of the base script (TBA Patterns + Anchored VWAP) ──
+// v2026.12.02.1 — added the 250 SMA to the SMA set (now 5 / 8 / 20 / 50 / 200 / 250),
+// with the same treatment as the 200: own toggle (on by default), own colour, width-4
+// plot, and it follows the EMA/MA timeframe lock like the rest of the set.
+// v2026.11.23.4 — the Day and Structure rows now use Victor's simple
+// rule (2026-11-23): the open vs yesterday's high/low. Open inside
+// yesterday's range = range day, no direction yet; open above PDH =
+// outside day up, bullish, buy pullback; open below PDL = bearish.
+// Structure reads the same yardstick live (above PDH / inside / below
+// PDL). The ATR/pinned-close test from .1 is gone — too complicated.
+// v2026.11.23.3 — the 20 / 50 / 200 SMA now plot in Victor's colours
+// at width 4, solid: 20 purple, 50 yellow, 200 red (the 200's circle
+// style is gone). Only the colour defaults and plot widths changed.
+// v2026.11.23.2 — SMA defaults: only the 20 / 50 / 200 SMA show by
+// default; the 5 and 8 SMA now default off, like every EMA and the
+// weekly SMAs already did (Victor, 2026-11-23). No colour, width or
+// style default changed.
+// v2026.11.23.1 — HUD gains the Trading Plan rows (Victor, 2026-11-23):
+// Day (gap up / gap down / range open at his 0.30% lines, with the plan's
+// instruction), Structure (trending up / down vs range so far, judged on
+// the daily bar), and Plan (his chart rules in plain words: falling 20
+// overhead = first resistance; 20 reclaimed above the 200 = out of the
+// downtrend; below the 50 = day trade only). RSI row now names the
+// 30-35 lane. Display only — nothing here fires or blocks an alert.
+// v2026.10.29.2 — PWH/PMH gain their BREAKOUT alerts next to the retests
+// (Victor: "we need breakout then" — the breakout is the claim, the retest
+// is the proof; both fire). Rules swing_pwh_breakout / swing_pmh_breakout.
+// v2026.10.29.1 — added the LEVEL webhook family (PDL/PDH · PWL/PWH ·
+// PML/PMH), mirroring the scanner's six level types so the Pine path carries
+// the same set as the scanner path (Victor: "whatever in scanner should be
+// in pine — mirror them; over time I will know which to stick to").
+// v2026.10.28.1 — added the SMA support webhook family (8/21/50 daily SMA
+// support, rules swing_sma<N>_support) next to the TBA breakout hook, for
+// Victor's Pine-vs-scanner evaluation. No dedup in the Pine by design.
+indicator("TBA Patterns + Anchored VWAP (Flat SMA) v2026.12.29.1", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
+
+g1 = "Swings"
+pivLen  = input.int(5, "Swing pivot length", minval=2, group=g1)
+tolPct  = input.float(3.0, "Ceiling tolerance %", minval=0.5, step=0.5, group=g1) / 100
+
+g2 = "Flat base / Ascending triangle"
+maxDepth  = input.float(35.0, "Max base depth %", group=g2) / 100
+flatDepth = input.float(15.0, "Flat base max depth %", group=g2) / 100
+minBase   = input.int(10, "Min base length (bars)", group=g2)
+maxBase   = input.int(120, "Max base lookback (bars)", group=g2)
+
+g3 = "Bull flag"
+poleMin    = input.float(12.0, "Min pole gain %", group=g3) / 100
+poleMax    = input.int(15, "Max pole length (bars)", group=g3)
+flagMin    = input.int(3, "Min flag length (bars)", group=g3)
+flagMax    = input.int(12, "Max flag length (bars)", group=g3)
+maxRetrace = input.float(50.0, "Max flag retrace of pole %", group=g3) / 100
+
+g4 = "Cup with handle"
+cupLen     = input.int(80, "Cup lookback (bars)", group=g4)
+minCup     = input.int(20, "Min cup length (bars)", group=g4)
+cupMinD    = input.float(12.0, "Min cup depth %", group=g4) / 100
+cupMaxD    = input.float(40.0, "Max cup depth %", group=g4) / 100
+rimTol     = input.float(5.0, "Right rim within % of left rim", group=g4) / 100
+handleMin  = input.int(3, "Min handle length (bars)", group=g4)
+handleMax  = input.int(15, "Max handle length (bars)", group=g4)
+handleMaxD = input.float(12.0, "Max handle depth %", group=g4) / 100
+
+g9 = "Prior-high shelf (Zanger)"
+useShelf  = input.bool(true, "Detect prior-high shelf TBA", group=g9)
+shelfLook = input.int(120, "Prior-high lookback (bars)", minval=30, maxval=400, group=g9)
+shelfZone = input.float(8.0, "Arm when close is within % below the prior high", step=0.5, group=g9) / 100
+shelfBars = input.int(8, "Staging window (bars)", minval=5, maxval=30, group=g9)
+shelfRng  = input.float(5.0, "Staging max CLOSE range % (tight shelf)", step=0.5, group=g9) / 100
+
+g12 = "TBA breakout webhook (swing feed)"
+showHook = input.bool(true, "Send TBA breakout to the swing webhook", group=g12)
+
+g11 = "Market regime tag (QQQ)"
+showMkt = input.bool(true, "Show market regime row in HUD", group=g11)
+mktSym  = input.symbol("NASDAQ:QQQ", "Regime index", group=g11)
+
+g10 = "RS line + dry-up (Zanger tell)"
+showRS    = input.bool(true, "RS-line tell vs SPY", group=g10)
+rsLook    = input.int(252, "RS lookback (bars)", minval=60, maxval=500, group=g10)
+rsTol     = input.float(2.0, "RS line within % of its high = at high", step=0.5, group=g10) / 100
+dryThresh = input.float(0.85, "Dry-up: 5-bar avg volume <= x 50-bar avg", step=0.05, group=g10)
+
+g6 = "Inner base"
+useInner  = input.bool(true, "Detect inner base", group=g6)
+innerLook = input.int(40, "Inner base lookback (bars)", group=g6)
+innerTol  = input.float(2.0, "Inner ceiling tolerance %", step=0.5, group=g6) / 100
+innerGap  = input.float(1.0, "Min gap below main TBA %", step=0.5, group=g6) / 100
+
+g7 = "Stage"
+stageLook  = input.int(120, "Stage lookback (bars)", group=g7)
+crashPct   = input.float(25.0, "Crash = drawdown from high %", group=g7) / 100
+bottomPct  = input.float(8.0, "Still bottoming if within % of low", group=g7) / 100
+basingBars = input.int(8, "Basing window (bars)", group=g7)
+basingRng  = input.float(12.0, "Basing max range %", group=g7) / 100
+nearHigh   = input.float(8.0, "Near highs within %", group=g7) / 100
+
+g8 = "Support / resistance"
+// Per-line show toggles live in the "Line styles" group (Support / Recent low / Resistance each own one).
+srLook  = input.int(120, "S/R lookback (bars)", group=g8)
+stopBuf = input.float(2.0, "Stop buffer below support %", step=0.5, group=g8) / 100
+
+g5 = "Volume, trend, stop, display"
+volLen   = input.int(50, "Avg volume length", group=g5)
+volMult  = input.float(1.5, "Breakout volume multiple", step=0.1, group=g5)
+extPct   = input.float(5.0, "Extended above TBA %", group=g5) / 100
+stackSep = input.float(3.0, "Former/Past stack: min separation from the incoming TBA %", step=0.5, group=g5) / 100
+holdBars = input.int(5, "Keep showing pattern after breakout (bars)", group=g5)
+maxRisk  = input.float(8.0, "Max stop distance below TBA %", group=g5) / 100
+reqTrend = input.bool(false, "Only detect above rising 50 SMA", group=g5)
+showHUD  = input.bool(true, "Show HUD", group=g5)
+hudPos   = input.string("Top Right", "HUD position", options=["Top Right", "Middle Right", "Bottom Right", "Top Left", "Bottom Left"], group=g5)
+hudSize  = input.string("Large", "HUD text size", options=["Small", "Normal", "Large", "Huge"], group=g5)
+
+gVR = "Volume ratio (Zanger · daily chart only)"
+showVR = input.bool(true, "Show volume ratio in HUD", group=gVR)
+vrLen  = input.int(20, "Average over (days)", minval=5, maxval=50, group=gVR)
+vrLtf  = input.timeframe("5", "Intraday resolution", group=gVR)
+vrPace = input.int(3, "Pace lookback (intraday bars)", minval=1, group=gVR)
+
+gE = "EMAs (8 / 21 / 50)"
+showE8   = input.bool(false, "8 EMA",   inline="e",  group=gE)
+showE21  = input.bool(false, "21 EMA",  inline="e",  group=gE)
+showE50  = input.bool(false, "50 EMA",  inline="e",  group=gE)
+showE100 = input.bool(false, "100 EMA", inline="e2", group=gE)
+showE200 = input.bool(false, "200 EMA", inline="e2", group=gE)
+emaLock  = input.bool(false, "Lock EMAs/MAs to a timeframe (UNCHECK = follow chart / unlock)", group=gE)
+emaTf    = input.timeframe("D", "…lock to this timeframe (only when locked above)", group=gE)
+colE8    = input.color(#00BCD4,      "8",   inline="ec", group=gE)
+colE21   = input.color(#9C27B0,      "21",  inline="ec", group=gE)
+colE50   = input.color(color.green,  "50",  inline="ec", group=gE)
+colE100  = input.color(#F57F17,      "100", inline="ec", group=gE)
+colE200  = input.color(color.black,  "200E",inline="ec", group=gE)
+
+gS = "SMAs (5 / 8 / 20 / 50 / 200 / 250)"
+showS5   = input.bool(false, "5 SMA",  inline="s",  group=gS)
+showS8   = input.bool(false, "8 SMA",   inline="s",  group=gS)
+showS20  = input.bool(true, "20 SMA",  inline="s",  group=gS)
+showS50  = input.bool(true, "50 SMA",  inline="s",  group=gS)
+showS200 = input.bool(true, "200 SMA", inline="s",  group=gS)
+showS250 = input.bool(true, "250 SMA", inline="s",  group=gS)
+colS5    = input.color(#EC407A, "5",   inline="sc", group=gS)
+colS8    = input.color(#26A69A, "8",   inline="sc", group=gS)
+colS20   = input.color(#9C27B0, "20",  inline="sc", group=gS)
+colS50   = input.color(#FFEB3B, "50",  inline="sc", group=gS)
+colS200  = input.color(#FF0000, "200", inline="sc", group=gS)
+colS250  = input.color(#90A4AE, "250", inline="sc", group=gS)
+
+gLk = "Lock levels to a timeframe"
+lockLevels = input.bool(true, "Lock TBA / stop / support / resistance to a fixed timeframe", group=gLk, tooltip="ON = the pattern levels are computed on the timeframe below and stay put on any chart TF (so a 15m chart still shows the DAILY levels). The current forming HTF bar updates live.")
+levelTf    = input.timeframe("D", "…levels timeframe", group=gLk)
+
+// Trend and volume
+sma50   = ta.sma(close, 50)
+sma200  = ta.sma(close, 200)
+trendOK = close > sma50 and sma50 > sma50[5]
+avgVol  = ta.sma(volume, volLen)
+rvol    = avgVol > 0 ? volume / avgVol : na
+rsi0    = ta.rsi(close, 14)
+vol5    = ta.sma(volume, 5)
+
+// RS line vs SPY (Zanger/Jack tell): the ratio making its own highs while price is still
+// inside a base is the stock "screaming" before the breakout. Computed on the chart series;
+// the LOCK pass below re-evaluates it on the levels timeframe like everything else.
+spyC    = request.security("AMEX:SPY", timeframe.period, close)
+rsLine  = not na(spyC) and spyC > 0 ? close / spyC : na
+rsAtHigh = showRS and not na(rsLine) and rsLine >= ta.highest(rsLine, rsLook) * (1 - rsTol)
+recLow  = ta.lowest(low, 10)
+recHigh = ta.highest(high, 10)
+
+// 8 / 21 / 50 EMA — each toggleable; optionally locked to a fixed timeframe (settled [1] +
+// lookahead_on = non-repainting, same values on any chart TF). Unlocked = live chart-TF EMA.
+f_ema(simple int len) =>
+    emaLock ? request.security(syminfo.tickerid, emaTf, ta.ema(close, len)[1], lookahead=barmerge.lookahead_on) : ta.ema(close, len)
+f_sma(simple int len) =>
+    emaLock ? request.security(syminfo.tickerid, emaTf, ta.sma(close, len)[1], lookahead=barmerge.lookahead_on) : ta.sma(close, len)
+ema8   = f_ema(8)
+ema21  = f_ema(21)
+ema50  = f_ema(50)
+ema100 = f_ema(100)
+ema200 = f_ema(200)
+sma5v   = f_sma(5)
+sma8v   = f_sma(8)
+sma20v  = f_sma(20)
+sma50v  = f_sma(50)
+sma200v = f_sma(200)
+sma250v = f_sma(250)
+plot(showE8   ? ema8   : na, "8 EMA",   color=color.new(colE8, 0),   linewidth=1)
+plot(showE21  ? ema21  : na, "21 EMA",  color=color.new(colE21, 0),  linewidth=1)
+plot(showE50  ? ema50  : na, "50 EMA",  color=color.new(colE50, 0),  linewidth=2)
+plot(showE100 ? ema100 : na, "100 EMA", color=color.new(colE100, 0), linewidth=2)
+plot(showE200 ? ema200 : na, "200 EMA", color=color.new(colE200, 0), linewidth=2)
+// SMAs 5 / 8 / 20 / 50 / 200 / 250 — structural levels (match the scanner). Same lock as the EMAs (emaLock).
+// FLAT VARIANT: no sloping plots — each SMA is drawn as a flat horizontal line at its
+// current value in the Lines pass below, same window and tag treatment as the levels.
+
+// Confirmed swing highs / lows
+var shP = array.new_float()
+var shI = array.new_int()
+var slP = array.new_float()
+var slI = array.new_int()
+ph = ta.pivothigh(high, pivLen, pivLen)
+pl = ta.pivotlow(low, pivLen, pivLen)
+if not na(ph)
+    array.push(shP, ph)
+    array.push(shI, bar_index - pivLen)
+    if array.size(shP) > 30
+        array.shift(shP)
+        array.shift(shI)
+if not na(pl)
+    array.push(slP, pl)
+    array.push(slI, bar_index - pivLen)
+    if array.size(slP) > 30
+        array.shift(slP)
+        array.shift(slI)
+
+// Flat base / ascending triangle
+float ceilLvl    = na
+int   touches    = 0
+int   firstTouch = na
+int   lowsFrom   = na
+float baseLow    = na
+float firstL     = na
+float prevL      = na
+float lastL      = na
+int   nLows      = 0
+
+nH = array.size(shP)
+if nH > 0
+    lastH = array.get(shP, nH - 1)
+    ceilLvl := lastH
+    for i = nH - 1 to 0
+        h  = array.get(shP, i)
+        ix = array.get(shI, i)
+        if bar_index - ix > maxBase
+            break
+        if h > lastH * (1 + tolPct)
+            lowsFrom := ix
+            break
+        if h >= lastH * (1 - tolPct)
+            touches += 1
+            ceilLvl := math.max(ceilLvl, h)
+            firstTouch := ix
+    if na(lowsFrom)
+        lowsFrom := firstTouch
+    nL = array.size(slP)
+    if nL > 0 and not na(lowsFrom)
+        for j = 0 to nL - 1
+            ix = array.get(slI, j)
+            if ix > lowsFrom
+                l = array.get(slP, j)
+                baseLow := na(baseLow) ? l : math.min(baseLow, l)
+                if na(firstL)
+                    firstL := l
+                prevL := lastL
+                lastL := l
+                nLows += 1
+
+baseLen    = na(lowsFrom) ? 0 : bar_index - lowsFrom
+depth      = not na(baseLow) and ceilLvl > 0 ? (ceilLvl - baseLow) / ceilLvl : na
+risingLows = nLows >= 2 and lastL > prevL and lastL > firstL
+isTri      = touches >= 2 and risingLows and depth <= maxDepth and baseLen >= minBase
+isFlat     = touches >= 2 and not isTri and depth <= flatDepth and baseLen >= minBase
+
+// Bull flag
+k        = nz(-ta.highestbars(high, flagMax + 1))
+kLen     = math.max(k, 1)
+kLen2    = math.max(k - 1, 1)
+poleTop  = high[k]
+lowPole  = ta.lowest(low, poleMax)
+poleBase = lowPole[k]
+flagLow  = ta.lowest(low, kLen)
+flagHigh = ta.highest(high[1], kLen2)
+poleGain = poleBase > 0 ? poleTop / poleBase - 1 : 0.0
+retr     = poleTop > poleBase ? (poleTop - flagLow) / (poleTop - poleBase) : 1.0
+isFlag   = k >= flagMin and k <= flagMax and poleGain >= poleMin and retr <= maxRetrace
+
+// Cup with handle
+lrOff     = nz(-ta.highestbars(high[handleMax], cupLen - handleMax))
+lrLen     = math.max(lrOff, 1)
+leftAgo   = handleMax + lrOff
+leftRim   = high[leftAgo]
+cupLow    = ta.lowest(low[handleMax], lrLen)
+rOff      = nz(-ta.highestbars(high, handleMax))
+rLen      = math.max(rOff, 1)
+rightRim  = high[rOff]
+handleLow = ta.lowest(low, rLen)
+cupDepth  = leftRim > 0 ? (leftRim - cupLow) / leftRim : 0.0
+hDepth    = rightRim > 0 ? (rightRim - handleLow) / rightRim : 1.0
+cupMid    = cupLow + (leftRim - cupLow) / 2
+isCup     = leftAgo - rOff >= minCup and cupDepth >= cupMinD and cupDepth <= cupMaxD and rightRim >= leftRim * (1 - rimTol) and rightRim <= leftRim * (1 + rimTol) and rOff >= handleMin and hDepth <= handleMaxD and handleLow > cupMid
+
+// Prior-high shelf (Zanger): Dan draws the TBA at the PRIOR HIGH by hand — no repeated-touch
+// requirement. The classic leader shape the base detectors above miss: a rounded recovery /
+// staircase of higher lows into a single old high, with a short tight shelf digesting directly
+// underneath it (DDOG into its 294 spike high, Oct 2026 — the flat-base engine required two
+// ceiling touches within 3% and never armed). Armed only while price STAGES below the high:
+// within shelfZone under it, above the 50 SMA, and either tight (shelfRng over shelfBars) or
+// rising pivot lows. Stop = the staging low.
+shelfLvl  = ta.highest(high[1], shelfLook)
+shelfLoW  = ta.lowest(low, shelfBars)
+// Tightness is judged on CLOSES, not the high-low range: one vertical bar's wick poisons a
+// range test, while Dan's shelf is closes pinching together under the high (DDOG's closes sat
+// inside ~2.5% for a week while its wicks ranged ~8%). Either the last 5 closes inside 4% or
+// the staging window's closes inside shelfRng counts as tight.
+shelfCW5 = ta.lowest(close, 5) > 0 ? ta.highest(close, 5) / ta.lowest(close, 5) - 1 : 1.0
+shelfCW  = ta.lowest(close, shelfBars) > 0 ? ta.highest(close, shelfBars) / ta.lowest(close, shelfBars) - 1 : 1.0
+shelfTight = shelfCW5 <= 0.04 or shelfCW <= shelfRng
+nSL2 = array.size(slP)
+shelfRising = false
+if nSL2 >= 2
+    _ll = array.get(slP, nSL2 - 1)
+    _pl = array.get(slP, nSL2 - 2)
+    _li = array.get(slI, nSL2 - 1)
+    shelfRising := _ll > _pl and bar_index - _li <= shelfBars * 3
+isShelf = useShelf and not na(shelfLvl) and close < shelfLvl and close >= shelfLvl * (1 - shelfZone) and close > sma50 and (shelfTight or shelfRising)
+shelfStp = shelfTight ? shelfLoW : (nSL2 >= 1 ? array.get(slP, nSL2 - 1) : na)
+if not na(shelfStp) and shelfStp >= close
+    shelfStp := na
+
+// Pick the pattern
+string pat = na
+float  tba = na
+float  stp = na
+int    startBar = na
+if isFlag
+    pat := "Bull Flag"
+    tba := flagHigh
+    stp := flagLow
+    startBar := bar_index - k
+else if isCup
+    pat := "Cup w/ Handle"
+    tba := rightRim
+    stp := handleLow
+    startBar := bar_index - leftAgo
+else if isTri
+    pat := "Ascending Triangle"
+    tba := ceilLvl
+    stp := lastL
+    startBar := lowsFrom
+else if isFlat
+    pat := "Flat Base"
+    tba := ceilLvl
+    stp := lastL
+    startBar := lowsFrom
+else if isShelf
+    pat := "Prior-High Shelf"
+    tba := shelfLvl
+    stp := shelfStp
+    startBar := bar_index - shelfBars
+if reqTrend and not trendOK
+    pat := na
+
+var string mPat   = na
+var float  mTba   = na
+var float  mStp   = na
+var int    mStart = na
+var int    mBar   = na
+// FORMER TBA (Victor, 2026-10-13): the most recent TBA the engine rotated AWAY from. When a new
+// base takes over, the outgoing ceiling is retained as a level instead of being forgotten — a
+// former TBA that price broke out through flips to support (the retest line), e.g. AMD's 583.75
+// shelf after the TBA moved up to 648.48. Line only — no alert reads this value.
+var float  fTba   = na
+// PAST TBA (Victor, 2026-10-14): the SECOND most recent retiree that cleared the
+// separation gate below. On a qualifying rotation the outgoing Former shifts here before
+// the new Former is captured, so the chart keeps the last two DISTINCT rotated-away ceilings. AMD is why: the Oct-2026 pullback cut straight through the freshest
+// former (639.00) and stopped at the OLDER shelf (583.75) — the floor under the base price
+// originally launched from. Line only — no alert reads this value either.
+var float  pTba   = na
+// Only anchor to a CURRENT base — one whose ceiling is still near price. During a fast rally the
+// detector keeps re-finding the OLD base (its pivot highs still dominate, no new pivot confirmed
+// yet), which refreshed mBar every bar and kept the stale TBA alive forever. Once price has
+// extended past `extPct` above the ceiling, that base is played out: stop refreshing it so `active`
+// expires (the TBA clears), and let a NEW base take over when one forms (Zanger: new base = new TBA).
+patFresh = not na(pat) and not na(tba) and close <= tba * (1 + extPct)
+if patFresh
+    // Rotation capture: a genuinely different shelf (>1% from the outgoing TBA) retires the old
+    // one to FORMER before it is overwritten. Same-base ceiling revisions (<=1%) do NOT count,
+    // so the former stays the last REAL prior TBA instead of churning on every wiggle.
+    if not na(mTba) and math.abs(tba / mTba - 1) > 0.01
+        // SEPARATION GATE (Victor, 2026-10-14): the outgoing TBA earns a stack slot only
+        // if it sits at least `stackSep` away from the INCOMING shelf. AMD's climb rotated
+        // 629.75 -> 639 -> 648.48 in ~1.4% steps — one markup cluster, not distinct
+        // shelves — and those micro-rotations pushed the governing ~583.75 launch shelf
+        // out of the stack entirely ("picking too many close ones"). Near-duplicate
+        // retirees are simply forgotten; the current TBA still rotates on the >1% rule
+        // above regardless of the gate.
+        if math.abs(mTba / tba - 1) >= stackSep
+            pTba := fTba
+            fTba := mTba
+    mPat   := pat
+    mTba   := tba
+    mStp   := stp
+    mStart := startBar
+    mBar   := bar_index
+
+// Pattern FAILED once price closes below its stop (the base low broke down) — a TBA ceiling far
+// ABOVE price is a dead pattern price fell away from, not a forming base. Drop it so the TBA clears.
+active = not na(mBar) and bar_index - mBar <= holdBars and (na(mStp) or close > mStp)
+
+// Main breakout tracking
+var float brkLow  = na
+var float brkRef  = na
+var float brkRvol = na
+crossUp = active and close > mTba and close[1] <= mTba
+if crossUp
+    brkLow  := low
+    brkRef  := mTba
+    brkRvol := rvol
+afterBrk = active and not na(brkRef) and brkRef == mTba
+
+// Inner base
+float inCeil    = na
+int   inTouches = 0
+int   inFirst   = na
+if useInner and nH > 0
+    lastHi = array.get(shP, nH - 1)
+    for i = nH - 1 to 0
+        ix = array.get(shI, i)
+        if bar_index - ix > innerLook
+            break
+        h = array.get(shP, i)
+        if math.abs(h / lastHi - 1) <= innerTol
+            inTouches += 1
+            inCeil := na(inCeil) ? h : math.max(inCeil, h)
+            inFirst := ix
+
+innerOK = useInner and active and not afterBrk and inTouches >= 2 and not na(inCeil) and inCeil < mTba * (1 - innerGap)
+
+var float inBrkLow  = na
+var float inBrkRef  = na
+var float inBrkRvol = na
+crossIn = innerOK and close > inCeil and close[1] <= inCeil
+if crossIn
+    inBrkLow  := low
+    inBrkRef  := inCeil
+    inBrkRvol := rvol
+afterIn = innerOK and not na(inBrkRef) and math.abs(inBrkRef / inCeil - 1) < 0.001
+
+// Pattern stop
+capStop = mTba * (1 - maxRisk)
+stopF   = afterBrk ? math.max(brkLow, mStp) : afterIn ? inBrkLow : math.max(mStp, capStop)
+riskRef = afterIn and not afterBrk ? inCeil : mTba
+
+// Status
+string status = "No pattern"
+color  stCol  = color.gray
+if active
+    distPct = (close / mTba - 1) * 100
+    if close < stopF
+        status := "Failed (below stop)"
+        stCol  := color.red
+    else if close > mTba * (1 + extPct)
+        status := "Extended +" + str.tostring(distPct, "#.0") + "%"
+        stCol  := color.orange
+    else if crossUp
+        status := rvol >= volMult ? "BREAKOUT on volume" : "Breakout, light volume"
+        stCol  := rvol >= volMult ? color.lime : color.yellow
+    else if afterBrk and close > mTba
+        status := "Holding above TBA"
+        stCol  := color.lime
+    else if afterBrk
+        status := "Back below TBA"
+        stCol  := color.orange
+    else if innerOK and crossIn
+        status := rvol >= volMult ? "INNER BREAKOUT on volume" : "Inner breakout, light volume"
+        stCol  := rvol >= volMult ? color.lime : color.yellow
+    else if innerOK and afterIn and close > inCeil
+        status := "Above inner TBA, " + str.tostring(-distPct, "#.0") + "% to TBA"
+        stCol  := color.lime
+    else if innerOK
+        status := "Inner base, " + str.tostring((1 - close / inCeil) * 100, "#.0") + "% below inner TBA"
+        stCol  := color.yellow
+    else
+        status := "Forming, " + str.tostring(-distPct, "#.0") + "% below TBA"
+        stCol  := color.aqua
+
+// Stage
+stHi     = ta.highest(high, stageLook)
+hiAgo    = nz(-ta.highestbars(high, stageLook))
+hiLen    = math.max(hiAgo, 1)
+lowSince = ta.lowest(low, hiLen)
+lowAgo   = nz(-ta.lowestbars(low, hiLen))
+ddMax    = stHi > 0 ? (stHi - lowSince) / stHi : 0.0
+ddNow    = stHi > 0 ? (stHi - close) / stHi : 0.0
+offLow   = lowSince > 0 ? close / lowSince - 1 : 0.0
+rngHi    = ta.highest(high, basingBars)
+rngLo    = ta.lowest(low, basingBars)
+rngPct   = rngLo > 0 ? (rngHi - rngLo) / rngLo : 1.0
+
+string stage = "Neutral"
+string play  = "-"
+color  sgCol = color.gray
+if active and close > mTba * (1 + extPct)
+    stage := "Extended"
+    play  := "Trim or sell covered calls"
+    sgCol := color.orange
+else if afterBrk or crossUp
+    stage := "Breakout"
+    play  := "Zanger entry / add on volume"
+    sgCol := color.lime
+else if crossIn or afterIn
+    stage := "Inner breakout"
+    play  := "Early entry, confirm at main TBA"
+    sgCol := color.lime
+else if active
+    stage := "Pattern forming"
+    play  := "Wait for TBA + HIGH volume"
+    sgCol := color.aqua
+else if ddMax >= crashPct and offLow <= bottomPct
+    stage := "Crash / bottoming"
+    play  := "Buy only on reclaim of support"
+    sgCol := color.red
+else if ddMax >= crashPct and lowAgo >= basingBars and rngPct <= basingRng
+    stage := "Basing"
+    play  := "Sell puts under support line"
+    sgCol := color.yellow
+else if ddMax >= crashPct and ddNow > nearHigh
+    stage := "V rebound"
+    play  := "Hold, don't chase into resistance"
+    sgCol := color.orange
+else if ddNow <= nearHigh and trendOK
+    stage := "Uptrend near highs"
+    play  := "Look for flags / tight bases"
+    sgCol := color.lime
+else if ddNow > nearHigh
+    stage := "Pullback"
+    play  := "Buy at support line, stop below"
+    sgCol := color.yellow
+
+// Support / resistance helpers
+f_pickSup(v, t, curV, curT) =>
+    better = not na(v) and v < close * 0.998 and (na(curV) or v > curV)
+    [better ? v : curV, better ? t : curT]
+
+f_pickRes(v, t, curV, curT) =>
+    better = not na(v) and v > close * 1.002 and (na(curV) or v < curV)
+    [better ? v : curV, better ? t : curT]
+
+f_held(L) =>
+    int n = 0
+    for i = 0 to 9
+        if low[i] <= L * 1.01 and close[i] > L * 0.995
+            n += 1
+    n
+
+float  supLvl = na
+string supTyp = "-"
+float  resLvl = na
+string resTyp = "-"
+if barstate.islast
+    nSL = array.size(slP)
+    if nSL > 0
+        for j = 0 to nSL - 1
+            if bar_index - array.get(slI, j) <= srLook
+                v = array.get(slP, j)
+                [sv, st] = f_pickSup(v, "swing low", supLvl, supTyp)
+                supLvl := sv
+                supTyp := st
+                [rv, rt] = f_pickRes(v, "broken swing low", resLvl, resTyp)
+                resLvl := rv
+                resTyp := rt
+    nSH = array.size(shP)
+    if nSH > 0
+        for j = 0 to nSH - 1
+            if bar_index - array.get(shI, j) <= srLook
+                v = array.get(shP, j)
+                [sv, st] = f_pickSup(v, "prior high (flipped)", supLvl, supTyp)
+                supLvl := sv
+                supTyp := st
+                [rv, rt] = f_pickRes(v, "swing high", resLvl, resTyp)
+                resLvl := rv
+                resTyp := rt
+    [s1, t1] = f_pickSup(sma50, "50 SMA", supLvl, supTyp)
+    supLvl := s1
+    supTyp := t1
+    [s2, t2] = f_pickSup(sma200, "200 SMA", supLvl, supTyp)
+    supLvl := s2
+    supTyp := t2
+    [r1, u1] = f_pickRes(sma50, "50 SMA", resLvl, resTyp)
+    resLvl := r1
+    resTyp := u1
+    [r2, u2] = f_pickRes(sma200, "200 SMA", resLvl, resTyp)
+    resLvl := r2
+    resTyp := u2
+    [r3, u3] = f_pickRes(recHigh, "10-day high", resLvl, resTyp)
+    resLvl := r3
+    resTyp := u3
+
+supStop = na(supLvl) ? na : supLvl * (1 - stopBuf)
+rrVal   = not na(supStop) and not na(resLvl) and close > supStop ? (resLvl - close) / (close - supStop) : na
+
+// ── LOCK: recompute the whole engine on levelTf (default daily) so lower-TF charts keep the
+// daily levels. request.security re-evaluates each expression on levelTf; colours + strings pass
+// through. Everything the lines + HUD need is read here as L-prefixed values. ──
+heldN0   = na(supLvl) ? 0 : f_held(supLvl)
+riskPct0 = active and riskRef > 0 ? (riskRef - stopF) / riskRef * 100 : na
+rsTell0  = rsAtHigh and active and not na(mTba) and close < mTba
+dryUp0   = active and avgVol > 0 and vol5 <= avgVol * dryThresh
+volTxt0  = vol5 < avgVol * 0.8 ? "Drying up" : vol5 > avgVol * 1.2 ? "Heavy" : "Normal"
+brkTxt0  = afterBrk ? str.tostring(brkRvol, "#.0") + "x avg" : afterIn ? str.tostring(inBrkRvol, "#.0") + "x (inner)" : "-"
+brkCol0  = (afterBrk and brkRvol >= volMult) or (afterIn and inBrkRvol >= volMult) ? color.lime : color.white
+patLen0  = active and not na(mStart) ? bar_index - mStart : na
+_ltf = lockLevels ? levelTf : timeframe.period
+[La, Lpat, Ltba, Lstop, LinOK, LinC, Lstat, LstC, Lstg, Lplay, LsgC, LrPct, LpatLen, Lrsi, LrsT, Ldry, LfTba, LpTba] = request.security(syminfo.tickerid, _ltf, [active, mPat, mTba, stopF, innerOK, inCeil, status, stCol, stage, play, sgCol, riskPct0, patLen0, rsi0, rsTell0, dryUp0, fTba, pTba], lookahead=barmerge.lookahead_off)
+[LsupL, LsupT, LresL, LresT, LrecL, LheldN, Lrv, LbrkT, LbrkC, LvolT, LtrOK, LsupS, LrrV] = request.security(syminfo.tickerid, _ltf, [supLvl, supTyp, resLvl, resTyp, recLow, heldN0, rvol, brkTxt0, brkCol0, volTxt0, trendOK, supStop, rrVal], lookahead=barmerge.lookahead_off)
+
+// YTD % — this calendar year's return. The yearly ("12M") bar's OPEN is the first trading day of
+// the year, fixed at the year's start, so lookahead_on is safe (known, not future).
+_ytdOpen = request.security(syminfo.tickerid, "12M", open, lookahead=barmerge.lookahead_on)
+_ytdPct  = not na(_ytdOpen) and _ytdOpen > 0 and not na(close) ? (close - _ytdOpen) / _ytdOpen * 100.0 : na
+
+// Today's OPEN — the daily open (= 09:30 RTH open on a regular-session chart). lookahead_on is
+// safe: a day's open is fixed at the bar's start, so it's known, not future data.
+Lopen = request.security(syminfo.tickerid, "D", open, lookahead=barmerge.lookahead_on)
+
+// Weekly 8 / 20 SMA — pulled from the WEEKLY series so they're identical on any chart TF
+// (lookahead_off = non-repainting; the forming week updates the value, like a normal MA overlay).
+wSma8  = request.security(syminfo.tickerid, "W", ta.sma(close, 8),  lookahead=barmerge.lookahead_off)
+wSma20 = request.security(syminfo.tickerid, "W", ta.sma(close, 20), lookahead=barmerge.lookahead_off)
+
+brk   = crossUp and rvol >= volMult
+brkIn = crossIn and rvol >= volMult
+plotshape(brk, "Breakout on volume", shape.triangleup, location.belowbar, color.lime, size=size.small)
+plotshape(brkIn, "Inner breakout on volume", shape.triangleup, location.belowbar, color.yellow, size=size.tiny)
+alertcondition(brk, "Pattern breakout on volume", "{{ticker}} broke above its TBA on volume")
+alertcondition(brkIn, "Inner base breakout on volume", "{{ticker}} broke above its inner TBA on volume")
+plotshape(rsTell0 and not rsTell0[1], "RS line at high in base", shape.diamond, location.abovebar, color.new(#E040FB, 0), size=size.tiny)
+alertcondition(rsTell0 and not rsTell0[1], "RS line leading in base", "{{ticker}} RS line at its high while still under the TBA")
+
+// ── Line styles — colour · width · solid/dashed/dotted for every drawn level ──
+gLn  = "Line styles"
+f_lstyle(string s) => s == "solid" ? line.style_solid : s == "dotted" ? line.style_dotted : line.style_dashed
+// Where did it OPEN relative to the 8/20/50/200 SMAs — "above all SMA" / "below all SMA", or the
+// nearest SMA above (overhead) + nearest below (support) when the open sits inside the stack.
+f_openLoc(float o, float s8, float s20, float s50, float s200) =>
+    _v = array.from(s8, s20, s50, s200)
+    _n = array.from("8", "20", "50", "200")
+    // The open counts as ABOVE a SMA (support) only when it CLEARS it by >0.1% — opening right AT
+    // the line means the SMA is still resistance, so it counts as below/overhead.
+    _buf = 0.001
+    int nAbove = 0
+    int nTot   = 0
+    // Track the TWO NEAREST SMAs by distance — those are the "neighbors" (e.g. open nestled just
+    // under the 8/20 while the 50 is far below → name the 8 & 20, not the distant 50).
+    float d1 = na
+    int   i1 = -1
+    float d2 = na
+    int   i2 = -1
+    for _i = 0 to 3
+        _x = array.get(_v, _i)
+        if not na(_x) and not na(o)
+            nTot += 1
+            if o > _x * (1 + _buf)
+                nAbove += 1
+            _d = math.abs(o - _x)
+            if na(d1) or _d < d1
+                d2 := d1
+                i2 := i1
+                d1 := _d
+                i1 := _i
+            else if na(d2) or _d < d2
+                d2 := _d
+                i2 := _i
+    string _r = ""
+    if nTot == 0
+        _r := ""
+    else if nAbove == nTot
+        _r := "above all SMA"
+    else if nAbove == 0
+        _r := "below all SMA"
+    else if i2 < 0
+        _r := ""
+    else
+        _lo = math.min(i1, i2)
+        _hi = math.max(i1, i2)
+        _aLo = o > array.get(_v, _lo) * (1 + _buf)
+        _aHi = o > array.get(_v, _hi) * (1 + _buf)
+        _nlo = array.get(_n, _lo)
+        _nhi = array.get(_n, _hi)
+        if _aLo == _aHi
+            _r := (_aLo ? "above " : "below ") + _nlo + " & " + _nhi + " SMA"
+        else
+            _r := (_aLo ? "above " : "below ") + _nlo + " SMA, " + (_aHi ? "above " : "below ") + _nhi + " SMA"
+    _r
+shTba = input.bool(true, "TBA", inline = "L1", group = gLn)
+cTba = input.color(color.aqua, "", inline = "L1", group = gLn)
+wTba = input.int(2, "w", minval = 1, maxval = 6, inline = "L1", group = gLn)
+yTba = input.string("solid",  "", options = ["solid", "dashed", "dotted"], inline = "L1", group = gLn)
+shStp = input.bool(true, "Stop", inline = "L2", group = gLn)
+cStp = input.color(color.new(color.red, 20), "", inline = "L2", group = gLn)
+wStp = input.int(1, "w", minval = 1, maxval = 6, inline = "L2", group = gLn)
+yStp = input.string("dashed", "", options = ["solid", "dashed", "dotted"], inline = "L2", group = gLn)
+shSup = input.bool(true, "Support", inline = "L3", group = gLn)
+cSup = input.color(color.lime, "", inline = "L3", group = gLn)
+wSup = input.int(2, "w", minval = 1, maxval = 6, inline = "L3", group = gLn)
+ySup = input.string("dashed", "", options = ["solid", "dashed", "dotted"], inline = "L3", group = gLn)
+shRec = input.bool(true, "Recent low", inline = "L4", group = gLn)
+cRec = input.color(color.new(color.lime, 30), "", inline = "L4", group = gLn)
+wRec = input.int(1, "w", minval = 1, maxval = 6, inline = "L4", group = gLn)
+yRec = input.string("dotted", "", options = ["solid", "dashed", "dotted"], inline = "L4", group = gLn)
+shRes = input.bool(true, "Resistance", inline = "L5", group = gLn)
+cRes = input.color(color.new(color.red, 10), "", inline = "L5", group = gLn)
+wRes = input.int(2, "w", minval = 1, maxval = 6, inline = "L5", group = gLn)
+yRes = input.string("dotted", "", options = ["solid", "dashed", "dotted"], inline = "L5", group = gLn)
+shInn = input.bool(true, "Inner TBA", inline = "L6", group = gLn)
+cInn = input.color(color.yellow, "", inline = "L6", group = gLn)
+wInn = input.int(1, "w", minval = 1, maxval = 6, inline = "L6", group = gLn)
+yInn = input.string("dotted", "", options = ["solid", "dashed", "dotted"], inline = "L6", group = gLn)
+shOpn = input.bool(true, "Today's open", inline = "L7", group = gLn)
+cOpn = input.color(#FFB300, "", inline = "L7", group = gLn)
+wOpn = input.int(1, "w", minval = 1, maxval = 6, inline = "L7", group = gLn)
+yOpn = input.string("dotted", "", options = ["solid", "dashed", "dotted"], inline = "L7", group = gLn)
+shFmr = input.bool(true, "Former TBA", inline = "L8", group = gLn)
+cFmr = input.color(color.gray, "", inline = "L8", group = gLn)
+wFmr = input.int(2, "w", minval = 1, maxval = 6, inline = "L8", group = gLn)
+yFmr = input.string("solid",  "", options = ["solid", "dashed", "dotted"], inline = "L8", group = gLn)
+shPst = input.bool(true, "Past TBA", inline = "L9", group = gLn)
+cPst = input.color(color.new(color.gray, 35), "", inline = "L9", group = gLn)
+wPst = input.int(2, "w", minval = 1, maxval = 6, inline = "L9", group = gLn)
+yPst = input.string("dashed", "", options = ["solid", "dashed", "dotted"], inline = "L9", group = gLn)
+// Shared extent so every level draws the SAME length (left lookback + right extension, in bars).
+lnBack = input.int(60, "Line length ← bars", minval = 5, maxval = 300, inline = "LX", group = gLn)
+lnFwd  = input.int(3, "→ bars", minval = 0, maxval = 100, inline = "LX", group = gLn)
+
+// ── Weekly SMAs — locked to the WEEKLY timeframe, so they show on any chart TF (catches the
+// strong-trend names that ride the weekly 8 and never dip to the 20, e.g. today's SPY). ──
+gWk   = "Weekly SMAs"
+shW8  = input.bool(false, "Weekly 8 SMA",  inline = "W8", group = gWk)
+cW8   = input.color(#AB47BC, "", inline = "W8", group = gWk)
+wW8   = input.int(2, "w", minval = 1, maxval = 6, inline = "W8", group = gWk)
+shW20 = input.bool(false, "Weekly 20 SMA", inline = "W20", group = gWk)
+cW20  = input.color(#42A5F5, "", inline = "W20", group = gWk)
+wW20  = input.int(2, "w", minval = 1, maxval = 6, inline = "W20", group = gWk)
+plot(shW8  and not na(wSma8)  ? wSma8  : na, "Weekly 8 SMA",  color = cW8,  linewidth = wW8)
+plot(shW20 and not na(wSma20) ? wSma20 : na, "Weekly 20 SMA", color = cW20, linewidth = wW20)
+
+// Lines
+var line  tbaLn = na
+var line  fmrLn = na
+var line  pstLn = na
+var line  stpLn = na
+var line  inLn  = na
+var line  supLn = na
+var line  recLn = na
+var line  resLn = na
+var line  opnLn = na
+var label tbaLb = na
+var label fmrLb = na
+var label pstLb = na
+var label stpLb = na
+var label inLb  = na
+var label supLb = na
+var label recLb = na
+var label resLb = na
+var label opnLb = na
+var line  s5Ln   = na
+var line  s8Ln   = na
+var line  s20Ln  = na
+var line  s50Ln  = na
+var line  s200Ln = na
+var line  s250Ln = na
+var label s5Lb   = na
+var label s8Lb   = na
+var label s20Lb  = na
+var label s50Lb  = na
+var label s200Lb = na
+var label s250Lb = na
+if barstate.islast
+    line.delete(s5Ln)
+    line.delete(s8Ln)
+    line.delete(s20Ln)
+    line.delete(s50Ln)
+    line.delete(s200Ln)
+    line.delete(s250Ln)
+    line.delete(tbaLn)
+    line.delete(fmrLn)
+    line.delete(pstLn)
+    line.delete(stpLn)
+    line.delete(inLn)
+    line.delete(supLn)
+    line.delete(recLn)
+    line.delete(resLn)
+    line.delete(opnLn)
+    label.delete(s5Lb)
+    label.delete(s8Lb)
+    label.delete(s20Lb)
+    label.delete(s50Lb)
+    label.delete(s200Lb)
+    label.delete(s250Lb)
+    label.delete(tbaLb)
+    label.delete(fmrLb)
+    label.delete(pstLb)
+    label.delete(stpLb)
+    label.delete(inLb)
+    label.delete(supLb)
+    label.delete(recLb)
+    label.delete(resLb)
+    label.delete(opnLb)
+    // Locked levels are horizontal; every line shares ONE extent so they all draw equal length.
+    xL = bar_index - lnBack
+    xR = bar_index + lnFwd
+    if La and shTba
+        tbaLn := line.new(xL, Ltba, xR, Ltba, color=cTba, width=wTba, style=f_lstyle(yTba))
+        tbaLb := label.new(xR, Ltba, "TBA " + str.tostring(Ltba, format.mintick) + (LrsT ? " · RS★" : "") + (Ldry ? " · DRY" : ""), style=label.style_label_left, color=cTba, textcolor=color.black, size=size.small)
+    // Former TBA — drawn whenever the level exists, even with NO active pattern (price falling
+    // back toward it is exactly when it matters). Skipped only when it sits on top of the
+    // current TBA (within 0.5%), where the TBA's own line already says the same thing.
+    _fmrDup = La and shTba and not na(Ltba) and not na(LfTba) and math.abs(LfTba / Ltba - 1) <= 0.005
+    if shFmr and not na(LfTba) and not _fmrDup
+        fmrLn := line.new(xL, LfTba, xR, LfTba, color=cFmr, width=wFmr, style=f_lstyle(yFmr))
+        fmrLb := label.new(xR, LfTba, "Former TBA " + str.tostring(LfTba, format.mintick), style=label.style_label_left, color=cFmr, textcolor=color.white, size=size.small)
+    // Past TBA — same treatment as Former, one rotation older. Suppressed when it sits on
+    // top of the current TBA (0.5%) or on top of a DRAWN Former TBA (0.5%) — if Former is
+    // toggled off, Past still draws even when the two coincide.
+    _pstDupT = La and shTba and not na(Ltba) and not na(LpTba) and math.abs(LpTba / Ltba - 1) <= 0.005
+    _pstDupF = shFmr and not na(LfTba) and not na(LpTba) and math.abs(LpTba / LfTba - 1) <= 0.005
+    if shPst and not na(LpTba) and not _pstDupT and not _pstDupF
+        pstLn := line.new(xL, LpTba, xR, LpTba, color=cPst, width=wPst, style=f_lstyle(yPst))
+        pstLb := label.new(xR, LpTba, "Past TBA " + str.tostring(LpTba, format.mintick), style=label.style_label_left, color=cPst, textcolor=color.white, size=size.small)
+    if La and shStp
+        stpLn := line.new(xL, Lstop, xR, Lstop, color=cStp, width=wStp, style=f_lstyle(yStp))
+        stpLb := label.new(xR, Lstop, "Stop " + str.tostring(Lstop, format.mintick), style=label.style_label_left, color=cStp, textcolor=color.white, size=size.small)
+    if LinOK and shInn
+        inLn := line.new(xL, LinC, xR, LinC, color=cInn, width=wInn, style=f_lstyle(yInn))
+        inLb := label.new(xR, LinC, "Inner TBA " + str.tostring(LinC, format.mintick), style=label.style_label_left, color=cInn, textcolor=color.black, size=size.small)
+    // When support coincides with the TBA (within 0.5%) and the TBA is drawn, show the TBA only.
+    _supDup = La and shTba and not na(Ltba) and not na(LsupL) and math.abs(LsupL / Ltba - 1) <= 0.005
+    if shSup and not na(LsupL) and not _supDup
+        supLn := line.new(xL, LsupL, xR, LsupL, color=cSup, width=wSup, style=f_lstyle(ySup))
+        supLb := label.new(xR, LsupL, "Support " + str.tostring(LsupL, format.mintick), style=label.style_label_left, color=cSup, textcolor=color.black, size=size.small)
+    if shRec and not na(LrecL) and (na(LsupL) or math.abs(LrecL / LsupL - 1) > 0.005)
+        recLn := line.new(xL, LrecL, xR, LrecL, color=cRec, width=wRec, style=f_lstyle(yRec))
+        recLb := label.new(xR, LrecL, "Recent low " + str.tostring(LrecL, format.mintick), style=label.style_label_left, color=cRec, textcolor=color.black, size=size.small)
+    // When resistance coincides with the TBA (within 0.5%) and the TBA is drawn, show the TBA only.
+    _resDup = La and shTba and not na(Ltba) and not na(LresL) and math.abs(LresL / Ltba - 1) <= 0.005
+    if shRes and not na(LresL) and not _resDup
+        resLn := line.new(xL, LresL, xR, LresL, color=cRes, width=wRes, style=f_lstyle(yRes))
+        resLb := label.new(xR, LresL, "Resistance " + str.tostring(LresL, format.mintick), style=label.style_label_left, color=cRes, textcolor=color.white, size=size.small)
+    if shOpn and not na(Lopen)
+        opnLn := line.new(xL, Lopen, xR, Lopen, color=cOpn, width=wOpn, style=f_lstyle(yOpn))
+        _openLoc = f_openLoc(Lopen, sma8v, sma20v, sma50v, sma200v)
+        opnLb := label.new(xR, Lopen, "Open " + str.tostring(Lopen, format.mintick) + (_openLoc == "" ? "" : "  · " + _openLoc), style=label.style_label_left, color=cOpn, textcolor=color.black, size=size.small)
+    // Flat SMAs — each SMA as a horizontal line at its current value, same window,
+    // colours and widths as the old plots, tags in the levels' own treatment.
+    if showS5 and not na(sma5v)
+        s5Ln := line.new(xL, sma5v, xR, sma5v, color=colS5, width=1)
+        s5Lb := label.new(xR, sma5v, "5 SMA " + str.tostring(sma5v, format.mintick), style=label.style_label_left, color=colS5, textcolor=color.white, size=size.small)
+    if showS8 and not na(sma8v)
+        s8Ln := line.new(xL, sma8v, xR, sma8v, color=colS8, width=1)
+        s8Lb := label.new(xR, sma8v, "8 SMA " + str.tostring(sma8v, format.mintick), style=label.style_label_left, color=colS8, textcolor=color.white, size=size.small)
+    if showS20 and not na(sma20v)
+        s20Ln := line.new(xL, sma20v, xR, sma20v, color=colS20, width=4)
+        s20Lb := label.new(xR, sma20v, "20 SMA " + str.tostring(sma20v, format.mintick), style=label.style_label_left, color=colS20, textcolor=color.white, size=size.small)
+    if showS50 and not na(sma50v)
+        s50Ln := line.new(xL, sma50v, xR, sma50v, color=colS50, width=4)
+        s50Lb := label.new(xR, sma50v, "50 SMA " + str.tostring(sma50v, format.mintick), style=label.style_label_left, color=colS50, textcolor=color.black, size=size.small)
+    if showS200 and not na(sma200v)
+        s200Ln := line.new(xL, sma200v, xR, sma200v, color=colS200, width=4)
+        s200Lb := label.new(xR, sma200v, "200 SMA " + str.tostring(sma200v, format.mintick), style=label.style_label_left, color=colS200, textcolor=color.white, size=size.small)
+    if showS250 and not na(sma250v)
+        s250Ln := line.new(xL, sma250v, xR, sma250v, color=colS250, width=4)
+        s250Lb := label.new(xR, sma250v, "250 SMA " + str.tostring(sma250v, format.mintick), style=label.style_label_left, color=colS250, textcolor=color.white, size=size.small)
+
+// ── Volume ratio (Zanger-style, time-of-day projection) — DAILY CHART ONLY ──
+// Same math as the standalone "Vol Ratio" indicator: projects where the day's volume will
+// finish from how much has traded by this point vs the average day's cumulative volume by the
+// same time. Needs each chart bar to BE a day + intraday sub-bars, so it only computes on a
+// daily chart (shows "Daily only" otherwise; request.security_lower_tf returns empty when its
+// timeframe isn't lower than the chart, so this stays safe on any TF).
+VR_MAXB = 300
+vrIsD = timeframe.isdaily
+vrIv  = request.security_lower_tf(syminfo.tickerid, vrLtf, volume)
+var vrCum   = array.new_float(vrLen * VR_MAXB, 0.0)
+var vrDaySz = array.new_int(vrLen, 0)
+vrSlot = bar_index % vrLen
+vrNn   = math.min(array.size(vrIv), VR_MAXB)
+float vrRun = 0.0
+if vrIsD and vrNn > 0
+    for i = 0 to vrNn - 1
+        vrRun += nz(array.get(vrIv, i))
+        array.set(vrCum, vrSlot * VR_MAXB + i, vrRun)
+if vrIsD
+    array.set(vrDaySz, vrSlot, vrNn)
+
+f_vrAvgCum(k, cur) =>
+    float sum = 0.0
+    int cnt = 0
+    for s = 0 to vrLen - 1
+        sz = array.get(vrDaySz, s)
+        if s != cur and sz > 0
+            idx = math.min(k, sz) - 1
+            if idx >= 0
+                sum += array.get(vrCum, s * VR_MAXB + idx)
+                cnt += 1
+    cnt > 0 ? sum / cnt : na
+f_vrCumToday(k) => k > 0 ? array.get(vrCum, vrSlot * VR_MAXB + k - 1) : na
+
+vrAvgFull = ta.sma(volume[1], vrLen)
+vrDayDone = timenow >= time_close
+vrAvgNow  = f_vrAvgCum(vrNn, vrSlot)
+vrLive    = vrNn > 0 and vrAvgNow > 0 ? f_vrCumToday(vrNn) / vrAvgNow * 100 : na
+vrRatio   = not vrIsD ? na : vrDayDone ? (vrAvgFull > 0 ? volume / vrAvgFull * 100 : na) : vrLive
+vrKp      = vrNn - vrPace
+vrAvgPrev = vrKp > 0 ? f_vrAvgCum(vrKp, vrSlot) : na
+vrRatPrev = vrKp > 0 and vrAvgPrev > 0 ? f_vrCumToday(vrKp) / vrAvgPrev * 100 : na
+vrProj    = not na(vrRatio) ? vrAvgFull * vrRatio / 100 : na
+f_vrCat(r) => na(r) ? "Daily only" : r >= 250 ? "EXTREME" : r >= 150 ? "HIGH" : r >= 85 ? "AVERAGE" : r >= 60 ? "LIGHT" : "DRY-UP"
+f_vrCol(r) => na(r) ? color.gray : r >= 250 ? color.fuchsia : r >= 150 ? color.lime : r >= 85 ? color.gray : r >= 60 ? color.yellow : color.aqua
+vrPaceTxt = not vrIsD ? "-" : vrDayDone ? "closed" : na(vrRatPrev) or na(vrLive) ? "-" : vrLive > vrRatPrev ? "▲ rising" : vrLive < vrRatPrev ? "▼ fading" : "flat"
+vrPaceCol = vrPaceTxt == "▲ rising" ? color.lime : vrPaceTxt == "▼ fading" ? color.red : color.gray
+
+// ── Market regime tag (Zanger gate, display only — never blocks a pattern) ──
+// Dan's sequence is market first, stocks second: cash is his #1 position in chop and he only
+// presses when the NASDAQ is good. This row puts that context on every chart: the index's
+// close vs its rising/falling 50 SMA and its distance from the 52-week high, computed on the
+// DAILY series of the regime symbol so it reads the same on any chart timeframe.
+[qC, q50, q50up, q200, qOffHi] = request.security(mktSym, "D", [close, ta.sma(close, 50), ta.sma(close, 50) > ta.sma(close, 50)[5], ta.sma(close, 200), (close / ta.highest(high, 252) - 1) * 100], lookahead=barmerge.lookahead_off)
+mktTxt = na(qC) ? "-" : str.tostring(qC, "#.##") + " · " + (qOffHi >= -0.05 ? "at 52w high" : str.tostring(qOffHi, "#.0") + "% vs high") + " · " + (qC > q50 ? "abv " : "bel ") + "50" + (q50up ? "▲" : "▼") + (qC < q200 ? " · bel 200" : "")
+mktCol = na(qC) ? color.gray : qC > q50 and q50up and qC > q200 ? color.lime : qC > q50 ? color.yellow : color.red
+
+// ── TBA breakout webhook → swing feed + Telegram (Victor, 2026-10-11) ──
+// Bind ONE TradingView alert per symbol on a 30m chart (condition: this script,
+// "alert() function calls only", webhook URL = the desk's /tv/webhook). The trigger is a
+// 30m CLOSE crossing the LOCKED DAILY TBA while the daily pattern is active — the daily
+// shelf/base top is the line that fires, never a 30m pattern. Payload mirrors the existing
+// swing Pines' JSON (swing_trade.pine f_pqpay shape); rule "swing_tba_breakout" is what
+// routes it: the backend maps swing_* → Swing style → the app's SWING feed (not the Day
+// tab) with "Trim at daily RSI 70+" guidance. Target_1 = the locked resistance above the
+// TBA when one exists. This is the script's ONLY alert() call, so the binding is clean.
+f_hookMsg(string pat, float tba, float stp, float t1, string t1lab) =>
+    '{"symbol":"' + syminfo.ticker + '","exchange":"' + syminfo.prefix + '","interval":"' + timeframe.period + '","price":"' + str.tostring(close, format.mintick) + '","entry":"' + str.tostring(close, format.mintick) + '","stop":"' + (na(stp) ? "" : str.tostring(stp, format.mintick)) + '","target_1":"' + (na(t1) ? "" : str.tostring(t1, format.mintick)) + '","target_1_label":"' + t1lab + '","rule":"swing_tba_breakout","direction":"BUY","rsi":"' + (na(Lrsi) ? "" : str.tostring(Lrsi, "#.0")) + '","volume_ratio":"' + (na(vrRatio) ? "" : str.tostring(vrRatio, "#")) + '","note":"' + pat + ' breakout over ' + str.tostring(tba, format.mintick) + '"}'
+hookT1 = not na(LresL) and not na(Ltba) and LresL > Ltba * 1.005 ? LresL : na
+hookFire = showHook and La and not na(Ltba) and ta.crossover(close, Ltba)
+if hookFire
+    alert(f_hookMsg(Lpat, Ltba, Lstop, hookT1, na(hookT1) ? "" : LresT), alert.freq_once_per_bar_close)
+
+// ── SMA support webhook → swing feed (Victor, 2026-10-28) ──
+// The support family routed a second way — from this Pine instead of the
+// scanner's ma_bounce engine — so the two can be evaluated head-to-head.
+// A bar on the alert chart TF (30m, same binding as the TBA hook) that pulls
+// down to a LOCKED DAILY SMA (8 / 21 / 50) and CLOSES above it fires
+// swing_sma<N>_support. The daily SMAs are the completed daily values
+// ([1] + lookahead_on), so the line is fixed all session. One fire per test:
+// the test state must clear (a bar that does not touch the zone) before the
+// same line can fire again — that is the event definition, not dedup; the
+// desk side treats these types as never-deduped as well (2026-10-28).
+g13 = "SMA support webhook (swing feed)"
+showSmaHook = input.bool(true, "Send 8/21/50 daily SMA support to the swing webhook", group=g13)
+supTol = input.float(0.3, "Support zone % — low within this above the SMA, or a dip below that closes back above", step=0.1, group=g13) / 100
+
+dSma8  = request.security(syminfo.tickerid, "D", ta.sma(close, 8)[1],  lookahead=barmerge.lookahead_on)
+dSma21 = request.security(syminfo.tickerid, "D", ta.sma(close, 21)[1], lookahead=barmerge.lookahead_on)
+dSma50 = request.security(syminfo.tickerid, "D", ta.sma(close, 50)[1], lookahead=barmerge.lookahead_on)
+
+f_supMsg(int len, float lvl) =>
+    '{"symbol":"' + syminfo.ticker + '","exchange":"' + syminfo.prefix + '","interval":"' + timeframe.period + '","price":"' + str.tostring(close, format.mintick) + '","entry":"' + str.tostring(close, format.mintick) + '","stop":"' + str.tostring(low, format.mintick) + '","target_1":"","target_1_label":"","rule":"swing_sma' + str.tostring(len) + '_support","direction":"BUY","rsi":"' + (na(Lrsi) ? "" : str.tostring(Lrsi, "#.0")) + '","volume_ratio":"' + (na(vrRatio) ? "" : str.tostring(vrRatio, "#")) + '","note":"' + str.tostring(len) + ' SMA daily support - pulled to ' + str.tostring(lvl, format.mintick) + ', closed above"}'
+
+f_supTest(float lvl) => not na(lvl) and close > lvl and low <= lvl * (1 + supTol)
+
+sup8  = f_supTest(dSma8)
+sup21 = f_supTest(dSma21)
+sup50 = f_supTest(dSma50)
+if showSmaHook and barstate.isconfirmed and sup8 and not sup8[1]
+    alert(f_supMsg(8, dSma8), alert.freq_once_per_bar_close)
+if showSmaHook and barstate.isconfirmed and sup21 and not sup21[1]
+    alert(f_supMsg(21, dSma21), alert.freq_once_per_bar_close)
+if showSmaHook and barstate.isconfirmed and sup50 and not sup50[1]
+    alert(f_supMsg(50, dSma50), alert.freq_once_per_bar_close)
+
+// ── Level webhook — PDL/PDH · PWL/PWH · PML/PMH (Victor, 2026-10-29) ──
+// Mirror of the scanner's six level types, on the locked prior-period levels
+// (completed day / week / month values, [1] + lookahead_on — fixed all
+// period). LOWS are RECLAIMS: the day opened above the level, price dipped
+// under it inside the lookback, and two consecutive bars now close back
+// above it within 2% (the scanner's hold + staleness shape). PDH is a
+// BREAKOUT: the first close back above the level, only when the day did NOT
+// gap open above it. PWH/PMH are BREAKOUT-RETESTS: price has been closing
+// above the level for at least 2 bars and a bar now tests it from above
+// (low inside the tolerance band) and closes above it. Every event is
+// edge-triggered (condition set completes once per episode). Same
+// never-dedup treatment as the rest of this Pine's webhook family.
+g15 = "Level webhook (PDL/PDH · PWL/PWH · PML/PMH)"
+showLvlHook = input.bool(true, "Send level signals to the swing webhook", group=g15)
+lvlTol      = input.float(0.3, "Retest tolerance % (low within this above the level)", minval=0.05, step=0.05, group=g15) / 100
+lvlLook     = input.int(8, "Reclaim dip lookback (bars)", minval=2, maxval=40, group=g15)
+
+lvlPdh = request.security(syminfo.tickerid, "D", high[1], lookahead=barmerge.lookahead_on)
+lvlPdl = request.security(syminfo.tickerid, "D", low[1],  lookahead=barmerge.lookahead_on)
+lvlPwh = request.security(syminfo.tickerid, "W", high[1], lookahead=barmerge.lookahead_on)
+lvlPwl = request.security(syminfo.tickerid, "W", low[1],  lookahead=barmerge.lookahead_on)
+lvlPmh = request.security(syminfo.tickerid, "M", high[1], lookahead=barmerge.lookahead_on)
+lvlPml = request.security(syminfo.tickerid, "M", low[1],  lookahead=barmerge.lookahead_on)
+dayOpen = request.security(syminfo.tickerid, "D", open)
+
+f_lvlMsg(string rule, float stopPx, string note) =>
+    '{"symbol":"' + syminfo.ticker + '","exchange":"' + syminfo.prefix + '","interval":"' + timeframe.period + '","price":"' + str.tostring(close, format.mintick) + '","entry":"' + str.tostring(close, format.mintick) + '","stop":"' + str.tostring(stopPx, format.mintick) + '","target_1":"","target_1_label":"","rule":"' + rule + '","direction":"BUY","rsi":"' + (na(Lrsi) ? "" : str.tostring(Lrsi, "#.0")) + '","volume_ratio":"' + (na(vrRatio) ? "" : str.tostring(vrRatio, "#")) + '","note":"' + note + '"}'
+
+// low reclaim: opened above + dipped under inside the lookback + 2 closes back above + within 2%
+f_rec(float lvl) =>
+    not na(lvl) and dayOpen > lvl and ta.lowest(low, lvlLook) < lvl * (1 - 0.0003) and close > lvl and close[1] > lvl and close <= lvl * 1.02
+// high breakout-retest: established above (no close at/below for 2+ bars) + test from above + close above
+f_ret(float lvl) =>
+    not na(lvl) and ta.barssince(close <= lvl) >= 2 and low <= lvl * (1 + lvlTol) and low >= lvl * (1 - lvlTol) and close > lvl
+
+recPdl = f_rec(lvlPdl)
+recPwl = f_rec(lvlPwl)
+recPml = f_rec(lvlPml)
+retPwh = f_ret(lvlPwh)
+retPmh = f_ret(lvlPmh)
+brkPdh = not na(lvlPdh) and dayOpen <= lvlPdh and close > lvlPdh and close[1] <= lvlPdh
+brkPwh = not na(lvlPwh) and close > lvlPwh and close[1] <= lvlPwh
+brkPmh = not na(lvlPmh) and close > lvlPmh and close[1] <= lvlPmh
+if showLvlHook and barstate.isconfirmed and recPdl and not recPdl[1]
+    alert(f_lvlMsg("swing_pdl_reclaim", lvlPdl * 0.995, "PDL reclaim - dipped under " + str.tostring(lvlPdl, format.mintick) + ", closed back above"), alert.freq_once_per_bar_close)
+if showLvlHook and barstate.isconfirmed and brkPdh
+    alert(f_lvlMsg("swing_pdh_breakout", low, "PDH breakout - closed above " + str.tostring(lvlPdh, format.mintick)), alert.freq_once_per_bar_close)
+if showLvlHook and barstate.isconfirmed and recPwl and not recPwl[1]
+    alert(f_lvlMsg("swing_pwl_reclaim", lvlPwl * 0.995, "PWL reclaim - dipped under " + str.tostring(lvlPwl, format.mintick) + ", closed back above"), alert.freq_once_per_bar_close)
+if showLvlHook and barstate.isconfirmed and brkPwh
+    alert(f_lvlMsg("swing_pwh_breakout", low, "PWH breakout - closed above " + str.tostring(lvlPwh, format.mintick)), alert.freq_once_per_bar_close)
+if showLvlHook and barstate.isconfirmed and retPwh and not retPwh[1]
+    alert(f_lvlMsg("swing_pwh_breakout_retest", low, "PWH breakout retest - tested " + str.tostring(lvlPwh, format.mintick) + " from above, closed above"), alert.freq_once_per_bar_close)
+if showLvlHook and barstate.isconfirmed and recPml and not recPml[1]
+    alert(f_lvlMsg("swing_pml_reclaim", lvlPml * 0.995, "PML reclaim - dipped under " + str.tostring(lvlPml, format.mintick) + ", closed back above"), alert.freq_once_per_bar_close)
+if showLvlHook and barstate.isconfirmed and brkPmh
+    alert(f_lvlMsg("swing_pmh_breakout", low, "PMH breakout - closed above " + str.tostring(lvlPmh, format.mintick)), alert.freq_once_per_bar_close)
+if showLvlHook and barstate.isconfirmed and retPmh and not retPmh[1]
+    alert(f_lvlMsg("swing_pmh_breakout_retest", low, "PMH breakout retest - tested " + str.tostring(lvlPmh, format.mintick) + " from above, closed above"), alert.freq_once_per_bar_close)
+
+// ── Day structure + plan state (Victor, 2026-11-23: the Trading Plan's day
+// read and chart rules in the HUD, in plain words) ──
+// Judged on the DAILY series so the rows read the same on any chart TF.
+// The day read is Victor's, kept simple: the open against YESTERDAY's
+// high and low. An open inside yesterday's range is a range day — no
+// clear direction yet. An open above the prior day high is an outside
+// day to the upside: bullish, buy the pullback. An open below the prior
+// day low is an outside day to the downside: bearish. Structure is the
+// same yardstick read live: where price sits now vs yesterday's range.
+// Plan state is the plan's chart rules in priority order: a falling 20
+// overhead is the first resistance; reclaiming it with price above the
+// 200 is out of the downtrend; below the 50 is day-trade only.
+[dC, dO, dPdh, dPdl, dS20, dS20dn, dS50, dS200] = request.security(syminfo.tickerid, "D", [close, open, high[1], low[1], ta.sma(close, 20), ta.sma(close, 20) < ta.sma(close, 20)[5], ta.sma(close, 50), ta.sma(close, 200)], lookahead=barmerge.lookahead_off)
+dayTxt  = na(dO) or na(dPdh) or na(dPdl) ? "-" : dO > dPdh ? "Opened above PDH - bullish, buy pullback" : dO < dPdl ? "Opened below PDL - bearish" : "Range open - inside yesterday, no direction yet"
+dayCol  = dayTxt == "Opened above PDH - bullish, buy pullback" ? color.lime : dayTxt == "Opened below PDL - bearish" ? color.red : dayTxt == "-" ? color.gray : color.yellow
+strTxt  = na(dC) or na(dPdh) or na(dPdl) ? "-" : dC > dPdh ? "Above PDH" : dC < dPdl ? "Below PDL" : "Inside yesterday's range"
+strCol  = strTxt == "Above PDH" ? color.lime : strTxt == "Below PDL" ? color.red : strTxt == "-" ? color.gray : color.yellow
+planTxt = na(dC) or na(dS20) ? "-" : dS20dn and dC < dS20 ? "Falling 20 overhead - first resistance" : dS20dn and dC >= dS20 and not na(dS200) and dC > dS200 ? "Out of downtrend - 20 reclaimed, above 200" : not na(dS50) and dC < dS50 ? "Below the 50 - day trade only" : not na(dS200) and dC < dS200 ? "Below the 200 - needs a close back above" : "Above the 50 & 200 - trend ok"
+planCol = planTxt == "Above the 50 & 200 - trend ok" or planTxt == "Out of downtrend - 20 reclaimed, above 200" ? color.lime : planTxt == "Below the 50 - day trade only" ? color.orange : planTxt == "-" ? color.gray : color.red
+
+// HUD
+posT = hudPos == "Middle Right" ? position.middle_right : hudPos == "Bottom Right" ? position.bottom_right : hudPos == "Top Left" ? position.top_left : hudPos == "Bottom Left" ? position.bottom_left : position.top_right
+var table hud = table.new(posT, 2, 9, bgcolor=color.new(#0d1318, 5), frame_color=color.new(color.gray, 60), frame_width=1, border_color=color.new(color.gray, 85), border_width=1)
+
+hudTxt = hudSize == "Small" ? size.small : hudSize == "Large" ? size.large : hudSize == "Huge" ? size.huge : size.normal
+f_row(t, r, key, val, c) =>
+    table.cell(t, 0, r, key, text_color=color.silver, text_size=hudTxt, text_halign=text.align_left)
+    table.cell(t, 1, r, val, text_color=c, text_size=hudTxt, text_halign=text.align_right)
+
+if showHUD and barstate.islast
+    // Interpretive context ONLY — the prices (support / resistance / recent low / TBA /
+    // inner TBA / pattern stop) are drawn as lines on the chart, so they're not repeated here.
+    tfTag   = lockLevels ? " (" + levelTf + ")" : ""
+    rsiTxt  = na(Lrsi) ? "-" : str.tostring(Lrsi, "#.0") + (Lrsi >= 70 ? " overbought" : Lrsi <= 30 ? " oversold" : Lrsi <= 35 ? " in the 30-35 lane" : Lrsi >= 50 ? " bullish" : " bearish")
+    rsiCol  = na(Lrsi) ? color.gray : Lrsi >= 70 ? color.red : Lrsi <= 35 ? color.lime : Lrsi >= 50 ? color.lime : color.orange
+    // Lean HUD (trader directive 2026-10-04): pattern + status + RSI + YTD only. Ext·20SMA, the
+    // volume row and the Zanger volume-ratio block were cut — prices/levels live on the chart lines.
+    f_row(hud, 0, "PATTERN HUD", syminfo.ticker + tfTag, color.white)
+    f_row(hud, 1, "Pattern", La ? Lpat : "None", La ? color.white : color.gray)
+    f_row(hud, 2, "Status", La ? Lstat : "-", La ? LstC : color.gray)
+    f_row(hud, 3, "RSI 14", rsiTxt, rsiCol)
+    f_row(hud, 4, "YTD", na(_ytdPct) ? "-" : (_ytdPct >= 0 ? "+" : "") + str.tostring(_ytdPct, "#.#") + "%", na(_ytdPct) ? color.gray : _ytdPct >= 0 ? color.lime : color.red)
+    // Market row added at Victor's direction 2026-10-11 (supersedes the lean-HUD cut for this row).
+    if showMkt
+        f_row(hud, 5, "Market", mktTxt, mktCol)
+    // Trading Plan rows (Victor, 2026-11-23): the day's type and structure,
+    // and where the name sits against the plan's chart rules — plain words.
+    f_row(hud, 6, "Day", dayTxt, dayCol)
+    f_row(hud, 7, "Structure", strTxt, strCol)
+    f_row(hud, 8, "Plan", planTxt, planCol)
+    // © bolofbaba
+// merged section: Anchored VWAP (from standalone script)
+// merged section: inputs, calculations, plots and labels follow
+
+gAV        = "Anchored VWAP"
+showAnch   = input.bool(true, "Show anchored VWAP", group = gAV)
+anchCol    = input.color(color.new(#AA00FF, 0), "Anchored VWAP color", group = gAV)
+showAnchHi = input.bool(true, "Show swing-high AVWAP", group = gAV)
+anchHiCol  = input.color(color.new(#2962FF, 0), "Swing-high AVWAP color", group = gAV)
+anchHiPivLen = input.int(25, "AVWAP-H pivot length", minval = 10, maxval = 60, group = gAV)
+anchMode   = input.string("Last swing low", "Anchor mode", group = gAV, options = ["Last swing low", "Last swing high", "Last earnings", "Highest-volume bar", "Month start"])
+
+gRoll    = "Rolling AVWAP"
+showRoll = input.bool(true, "Show rolling AVWAP", group = gRoll)
+rollCol  = input.color(color.new(#FF9800, 0), "Rolling AVWAP color", group = gRoll)
+
+barsBack = 150
+
+_pivLen = 10
+_pivLo  = ta.pivotlow(low, _pivLen, _pivLen)
+_pivHi  = ta.pivothigh(high, _pivLen, _pivLen)
+var int _swLoBar = na
+var int _swHiBar = na
+if not na(_pivLo)
+    _swLoBar := bar_index - _pivLen
+if not na(_pivHi)
+    _swHiBar := bar_index - _pivLen
+
+_pivHiH = ta.pivothigh(high, anchHiPivLen, anchHiPivLen)
+var int _swHiBarH = na
+if not na(_pivHiH)
+    _swHiBarH := bar_index - anchHiPivLen
+
+_earnVal = request.earnings(syminfo.tickerid, earnings.actual, barmerge.gaps_on, barmerge.lookahead_off)
+var int _earnBar = na
+if not na(_earnVal) and na(_earnVal[1])
+    _earnBar := bar_index
+
+_hvBar = bar_index + ta.highestbars(volume, barsBack)
+_isMonthStart = na(time[1]) or month(time) != month(time[1]) or year(time) != year(time[1])
+var int _monthBar = na
+if _isMonthStart
+    _monthBar := bar_index
+
+int _anchBar = na
+_anchBar := switch anchMode
+    "Last swing high"    => _swHiBar
+    "Last earnings"      => na(_earnBar) ? _swLoBar : _earnBar
+    "Highest-volume bar" => _hvBar
+    "Month start"        => _monthBar
+    => _swLoBar
+
+_anchLen = na(_anchBar) ? 0 : bar_index - _anchBar + 1
+_aPv     = na(_anchBar) ? na : math.sum(hlc3 * volume, _anchLen) / math.max(math.sum(volume, _anchLen), 1e-10)
+anchVWAP = showAnch ? _aPv : na
+plot(anchVWAP, "AVWAP (anchored)", color = anchCol, linewidth = 2)
+var label _anchLbl = na
+if barstate.islast and showAnch and not na(anchVWAP)
+    _anchLbl := label.new(bar_index, anchVWAP, "AVWAP " + str.tostring(anchVWAP, format.mintick), style = label.style_label_left, color = anchCol, textcolor = color.white, size = size.small)
+    label.delete(_anchLbl[1])
+
+_anchHiLen  = na(_swHiBarH) ? 0 : bar_index - _swHiBarH + 1
+_aPvHi      = na(_swHiBarH) ? na : math.sum(hlc3 * volume, _anchHiLen) / math.max(math.sum(volume, _anchHiLen), 1e-10)
+anchVWAPHi  = showAnchHi ? _aPvHi : na
+plot(anchVWAPHi, "AVWAP-H (swing high)", color = anchHiCol, linewidth = 2)
+var label _anchHiLbl = na
+if barstate.islast and showAnchHi and not na(anchVWAPHi)
+    _anchHiLbl := label.new(bar_index, anchVWAPHi, "AVWAP-H " + str.tostring(anchVWAPHi, format.mintick), style = label.style_label_left, color = anchHiCol, textcolor = color.white, size = size.small)
+    label.delete(_anchHiLbl[1])
+
+_hlc     = (high + low + close) / 3
+_sv      = math.sum(volume, barsBack)
+rollVWAP = _sv > 0 ? math.sum(_hlc * volume, barsBack) / _sv : na
+plot(showRoll ? rollVWAP : na, "AVWAP-R (rolling)", color = rollCol, linewidth = 2)
+var label _rollLbl = na
+if barstate.islast and showRoll and not na(rollVWAP)
+    _rollLbl := label.new(bar_index, rollVWAP, "AVWAP-R " + str.tostring(rollVWAP, format.mintick), style = label.style_label_left, color = rollCol, textcolor = color.white, size = size.small)
+    label.delete(_rollLbl[1])
