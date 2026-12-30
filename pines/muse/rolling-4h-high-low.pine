@@ -1,0 +1,67 @@
+//@version=5
+// Rolling 4H High / Low — v2026.12.30.1
+// v2026.12.30.1 — NEW PINE (Victor, 2026-12-30): two lines only — the HIGH
+// and the LOW of the most recent COMPLETED 4H candle on the 24h grid.
+// The lines STEP to the new candle at every 4H close and never move or
+// repaint inside the candle: the values are read settled [1] off the
+// "240" series on the plain ticker, the same fetch as the 4H frame in
+// 4h-signals-only (the extended ticker freezes after 20:00 ET; the plain
+// ticker matches the 24h chart). Tags terminate the lines to the right.
+// ─────────────────────────────────────────────────────────────────────────────
+indicator("Rolling 4H High / Low v2026.12.30.1", overlay = true, max_lines_count = 10, max_labels_count = 10)
+
+gL = "Lines"
+showH = input.bool(true, "HIGH", inline = "lh", group = gL)
+cH    = input.color(#FF0000, "", inline = "lh", group = gL)
+wH    = input.int(2, "", minval = 1, maxval = 10, inline = "lh", group = gL)
+sH    = input.string("solid", "", options = ["solid", "dashed", "dotted"], inline = "lh", group = gL)
+showL = input.bool(true, "LOW", inline = "ll", group = gL)
+cL    = input.color(#43A047, "", inline = "ll", group = gL)
+wL    = input.int(2, "", minval = 1, maxval = 10, inline = "ll", group = gL)
+sL    = input.string("solid", "", options = ["solid", "dashed", "dotted"], inline = "ll", group = gL)
+lenB  = input.int(100, "Line length (bars back)", minval = 10, maxval = 500, group = gL)
+extB  = input.int(6, "Extend past the last bar (bars)", minval = 0, maxval = 50, group = gL)
+tagSz = input.string("Small", "Tag text size", options = ["Tiny", "Small", "Normal", "Large", "Huge"], group = gL)
+
+f_lstyle(string s) => s == "dashed" ? line.style_dashed : s == "dotted" ? line.style_dotted : line.style_solid
+f_tsize(string s) => s == "Tiny" ? size.tiny : s == "Large" ? size.large : s == "Huge" ? size.huge : s == "Normal" ? size.normal : size.small
+f_txtcol(color c) => (color.r(c) * 0.299 + color.g(c) * 0.587 + color.b(c) * 0.114) > 150 ? color.black : color.white
+
+// The last completed 4H candle's high / low — settled [1] + lookahead_on,
+// so the values stay fixed all through the forming candle and step once,
+// at the 4H close.
+[rH, rL] = request.security(syminfo.tickerid, "240", [high[1], low[1]], lookahead = barmerge.lookahead_on)
+
+// ── draw — last-bar redraw, the house pattern ──
+var line  hLn = na
+var line  lLn = na
+var label hLb = na
+var label lLb = na
+if barstate.islast
+    if not na(hLn)
+        line.delete(hLn)
+        hLn := na
+    if not na(lLn)
+        line.delete(lLn)
+        lLn := na
+    if not na(hLb)
+        label.delete(hLb)
+        hLb := na
+    if not na(lLb)
+        label.delete(lLb)
+        lLb := na
+    int xL = bar_index - lenB
+    int xR = bar_index + extB
+    if not na(rH) and not na(rL) and rH == rL
+        // a dead-flat 4H candle: one line, both names — never two stacked
+        if showH or showL
+            color cM = showH ? cH : cL
+            hLn := line.new(xL, rH, xR, rH, color = cM, width = showH ? wH : wL, style = f_lstyle(showH ? sH : sL))
+            hLb := label.new(xR, rH, "4H HIGH + LOW " + str.tostring(rH, format.mintick), style = label.style_label_right, color = cM, textcolor = f_txtcol(cM), size = f_tsize(tagSz))
+    else
+        if showH and not na(rH)
+            hLn := line.new(xL, rH, xR, rH, color = cH, width = wH, style = f_lstyle(sH))
+            hLb := label.new(xR, rH, "4H HIGH " + str.tostring(rH, format.mintick), style = label.style_label_right, color = cH, textcolor = f_txtcol(cH), size = f_tsize(tagSz))
+        if showL and not na(rL)
+            lLn := line.new(xL, rL, xR, rL, color = cL, width = wL, style = f_lstyle(sL))
+            lLb := label.new(xR, rL, "4H LOW " + str.tostring(rL, format.mintick), style = label.style_label_right, color = cL, textcolor = f_txtcol(cL), size = f_tsize(tagSz))
