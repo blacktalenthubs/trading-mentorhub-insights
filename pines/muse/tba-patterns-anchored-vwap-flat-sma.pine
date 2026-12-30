@@ -1,5 +1,12 @@
 //@version=5
-// TBA Patterns + Anchored VWAP — Flat SMA — v2026.12.29.2
+// TBA Patterns + Anchored VWAP — Flat SMA — v2026.12.30.1
+// v2026.12.30.1 — HUD gains the drawdown rows (Victor, 2026-12-30):
+// Off high (the % below the 52-week daily high, with the high itself)
+// and the four stair prices — Down 5% / 10% / 15% / 20% at — a stair
+// row turns red once price closes under it. Judged on the DAILY series
+// of the chart symbol, same 252-day-high yardstick as the Market row.
+// Display only — nothing fires or blocks an alert. Toggle: "Show
+// drawdown % tiers in HUD".
 // v2026.12.29.2 — ADDED the prior-period levels as drawn lines (Victor,
 // 2026-12-29): PDH / PDL (daily), PWH / PWL (weekly), PMH / PML (monthly) —
 // the same completed-period values the level webhook already fires on,
@@ -45,7 +52,7 @@
 // v2026.10.28.1 — added the SMA support webhook family (8/21/50 daily SMA
 // support, rules swing_sma<N>_support) next to the TBA breakout hook, for
 // Victor's Pine-vs-scanner evaluation. No dedup in the Pine by design.
-indicator("TBA Patterns + Anchored VWAP (Flat SMA) v2026.12.29.2", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
+indicator("TBA Patterns + Anchored VWAP (Flat SMA) v2026.12.30.1", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
 
 g1 = "Swings"
 pivLen  = input.int(5, "Swing pivot length", minval=2, group=g1)
@@ -122,6 +129,7 @@ holdBars = input.int(5, "Keep showing pattern after breakout (bars)", group=g5)
 maxRisk  = input.float(8.0, "Max stop distance below TBA %", group=g5) / 100
 reqTrend = input.bool(false, "Only detect above rising 50 SMA", group=g5)
 showHUD  = input.bool(true, "Show HUD", group=g5)
+showDD   = input.bool(true, "Show drawdown % tiers in HUD", group=g5)
 hudPos   = input.string("Top Right", "HUD position", options=["Top Right", "Middle Right", "Bottom Right", "Top Left", "Bottom Left"], group=g5)
 hudSize  = input.string("Large", "HUD text size", options=["Small", "Normal", "Large", "Huge"], group=g5)
 
@@ -1132,9 +1140,27 @@ strCol  = strTxt == "Above PDH" ? color.lime : strTxt == "Below PDL" ? color.red
 planTxt = na(dC) or na(dS20) ? "-" : dS20dn and dC < dS20 ? "Falling 20 overhead - first resistance" : dS20dn and dC >= dS20 and not na(dS200) and dC > dS200 ? "Out of downtrend - 20 reclaimed, above 200" : not na(dS50) and dC < dS50 ? "Below the 50 - day trade only" : not na(dS200) and dC < dS200 ? "Below the 200 - needs a close back above" : "Above the 50 & 200 - trend ok"
 planCol = planTxt == "Above the 50 & 200 - trend ok" or planTxt == "Out of downtrend - 20 reclaimed, above 200" ? color.lime : planTxt == "Below the 50 - day trade only" ? color.orange : planTxt == "-" ? color.gray : color.red
 
+// ── Drawdown tiers (Victor, 2026-12-30): how far the chart symbol sits
+// below its 52-week daily high, and the price at each 5% stair down —
+// judged on the DAILY series so the rows read the same on any chart TF.
+// Same 252-day-high yardstick as the Market row. Display only. ──
+[ddC, ddHi] = request.security(syminfo.tickerid, "D", [close, ta.highest(high, 252)], lookahead=barmerge.lookahead_off)
+ddPct = na(ddC) or na(ddHi) or ddHi == 0 ? na : (ddC / ddHi - 1) * 100
+ddTxt = na(ddPct) ? "-" : ddPct >= -0.05 ? "at the high · " + str.tostring(ddHi, format.mintick) : str.tostring(ddPct, "#.0") + "% · high " + str.tostring(ddHi, format.mintick)
+ddCol = na(ddPct) ? color.gray : ddPct >= -0.05 ? color.lime : ddPct > -5 ? color.yellow : ddPct > -10 ? color.orange : color.red
+f_ddTier(p) =>
+    lvl = na(ddHi) ? na : ddHi * (1 - p / 100.0)
+    txt = na(lvl) ? "-" : str.tostring(lvl, format.mintick)
+    col = na(lvl) or na(ddC) ? color.gray : ddC < lvl ? color.red : color.silver
+    [txt, col]
+[ddT5, ddC5] = f_ddTier(5)
+[ddT10, ddC10] = f_ddTier(10)
+[ddT15, ddC15] = f_ddTier(15)
+[ddT20, ddC20] = f_ddTier(20)
+
 // HUD
 posT = hudPos == "Middle Right" ? position.middle_right : hudPos == "Bottom Right" ? position.bottom_right : hudPos == "Top Left" ? position.top_left : hudPos == "Bottom Left" ? position.bottom_left : position.top_right
-var table hud = table.new(posT, 2, 9, bgcolor=color.new(#0d1318, 5), frame_color=color.new(color.gray, 60), frame_width=1, border_color=color.new(color.gray, 85), border_width=1)
+var table hud = table.new(posT, 2, 14, bgcolor=color.new(#0d1318, 5), frame_color=color.new(color.gray, 60), frame_width=1, border_color=color.new(color.gray, 85), border_width=1)
 
 hudTxt = hudSize == "Small" ? size.small : hudSize == "Large" ? size.large : hudSize == "Huge" ? size.huge : size.normal
 f_row(t, r, key, val, c) =>
@@ -1162,6 +1188,14 @@ if showHUD and barstate.islast
     f_row(hud, 6, "Day", dayTxt, dayCol)
     f_row(hud, 7, "Structure", strTxt, strCol)
     f_row(hud, 8, "Plan", planTxt, planCol)
+    // Drawdown rows (Victor, 2026-12-30): the % off the 52-week high and
+    // the 5% stairs under it, as plain prices.
+    if showDD
+        f_row(hud, 9, "Off high", ddTxt, ddCol)
+        f_row(hud, 10, "Down 5% at", ddT5, ddC5)
+        f_row(hud, 11, "Down 10% at", ddT10, ddC10)
+        f_row(hud, 12, "Down 15% at", ddT15, ddC15)
+        f_row(hud, 13, "Down 20% at", ddT20, ddC20)
     // © bolofbaba
 // merged section: Anchored VWAP (from standalone script)
 // merged section: inputs, calculations, plots and labels follow
