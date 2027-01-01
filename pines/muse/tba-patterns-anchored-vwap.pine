@@ -1,5 +1,13 @@
 //@version=5
-// TBA Patterns + SMA — v2026.12.31.1
+// TBA Patterns + SMA — v2027.01.01.1
+// v2027.01.01.1 — HUD rework (Victor, 2027-01-01): the HUD text size
+// default is now Small (it read too wide at Large); the Pattern, Day
+// and Structure rows are REMOVED; two rows are added — Weekly trend
+// (pure weekly swing structure: higher highs + higher lows = Uptrend,
+// lower highs + lower lows = Downtrend, else Sideways, read off
+// confirmed 3/3 weekly pivots so it never repaints) and Trend (daily:
+// the 20 and 50 rising with price above the 200, in plain words).
+// Status / RSI / YTD / Market / Plan rows and every alert unchanged.
 // v2026.12.31.1 — PORT (Victor, 2026-12-31): the paused TBA watch lane's
 // remaining events are added as a fourth webhook family — Former TBA break,
 // Past TBA break (both with the lane's gap variant), Inner TBA break,
@@ -50,7 +58,7 @@
 // v2026.10.28.1 — added the SMA support webhook family (8/21/50 daily SMA
 // support, rules swing_sma<N>_support) next to the TBA breakout hook, for
 // Victor's Pine-vs-scanner evaluation. No dedup in the Pine by design.
-indicator("TBA Patterns + SMA v2026.12.31.1", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
+indicator("TBA Patterns + SMA v2027.01.01.1", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
 
 g1 = "Swings"
 pivLen  = input.int(5, "Swing pivot length", minval=2, group=g1)
@@ -128,7 +136,7 @@ maxRisk  = input.float(8.0, "Max stop distance below TBA %", group=g5) / 100
 reqTrend = input.bool(false, "Only detect above rising 50 SMA", group=g5)
 showHUD  = input.bool(true, "Show HUD", group=g5)
 hudPos   = input.string("Bottom Right", "HUD position", options=["Top Right", "Middle Right", "Bottom Right", "Top Left", "Bottom Left"], group=g5)
-hudSize  = input.string("Large", "HUD text size", options=["Small", "Normal", "Large", "Huge"], group=g5)
+hudSize  = input.string("Small", "HUD text size", options=["Small", "Normal", "Large", "Huge"], group=g5)
 
 gS = "SMAs (5 / 8 / 20 / 50 / 200 / 250)"
 showS5   = input.bool(false, "5 SMA",  inline="s",  group=gS)
@@ -1007,29 +1015,48 @@ if showPortHook and barstate.isconfirmed and recTestP and not recTestP[1] and no
     alert(f_lvlMsg("swing_recent_low_retest", low, "Recent low retest - tested " + str.tostring(LrecL, format.mintick) + ", closed above"), alert.freq_once_per_bar_close)
     pRecFired := true
 
-// ── Day structure + plan state (Victor, 2026-11-23: the Trading Plan's day
-// read and chart rules in the HUD, in plain words) ──
+// ── Plan state + trend reads (HUD) ──
 // Judged on the DAILY series so the rows read the same on any chart TF.
-// The day read is Victor's, kept simple: the open against YESTERDAY's
-// high and low. An open inside yesterday's range is a range day — no
-// clear direction yet. An open above the prior day high is an outside
-// day to the upside: bullish, buy the pullback. An open below the prior
-// day low is an outside day to the downside: bearish. Structure is the
-// same yardstick read live: where price sits now vs yesterday's range.
 // Plan state is the plan's chart rules in priority order: a falling 20
 // overhead is the first resistance; reclaiming it with price above the
 // 200 is out of the downtrend; below the 50 is day-trade only.
-[dC, dO, dPdh, dPdl, dS20, dS20dn, dS50, dS200] = request.security(syminfo.tickerid, "D", [close, open, high[1], low[1], ta.sma(close, 20), ta.sma(close, 20) < ta.sma(close, 20)[5], ta.sma(close, 50), ta.sma(close, 200)], lookahead=barmerge.lookahead_off)
-dayTxt  = na(dO) or na(dPdh) or na(dPdl) ? "-" : dO > dPdh ? "Opened above PDH - bullish, buy pullback" : dO < dPdl ? "Opened below PDL - bearish" : "Range open - inside yesterday, no direction yet"
-dayCol  = dayTxt == "Opened above PDH - bullish, buy pullback" ? color.lime : dayTxt == "Opened below PDL - bearish" ? color.red : dayTxt == "-" ? color.gray : color.yellow
-strTxt  = na(dC) or na(dPdh) or na(dPdl) ? "-" : dC > dPdh ? "Above PDH" : dC < dPdl ? "Below PDL" : "Inside yesterday's range"
-strCol  = strTxt == "Above PDH" ? color.lime : strTxt == "Below PDL" ? color.red : strTxt == "-" ? color.gray : color.yellow
+// v2027.01.01.1 (Victor, 2027-01-01): the Day and Structure rows are
+// REMOVED. Two trend rows replace them. WEEKLY TREND is Victor's plain
+// definition — price making higher highs and higher lows on the weekly
+// timeframe = Uptrend; lower highs and lower lows = Downtrend; anything
+// else = Sideways. It is read off confirmed weekly pivots (3 left /
+// 3 right) inside the weekly series, so the label never repaints; a
+// turn confirms a few weeks after it prints — the price of a confirmed
+// swing. TREND is the daily read: the 20 and 50 rising (vs 5 days ago)
+// with price above the 200, in plain words.
+[dC, dS20, dS20dn, dS50, dS200, dS20up, dS50up] = request.security(syminfo.tickerid, "D", [close, ta.sma(close, 20), ta.sma(close, 20) < ta.sma(close, 20)[5], ta.sma(close, 50), ta.sma(close, 200), ta.sma(close, 20) > ta.sma(close, 20)[5], ta.sma(close, 50) > ta.sma(close, 50)[5]], lookahead=barmerge.lookahead_off)
 planTxt = na(dC) or na(dS20) ? "-" : dS20dn and dC < dS20 ? "Falling 20 overhead - first resistance" : dS20dn and dC >= dS20 and not na(dS200) and dC > dS200 ? "Out of downtrend - 20 reclaimed, above 200" : not na(dS50) and dC < dS50 ? "Below the 50 - day trade only" : not na(dS200) and dC < dS200 ? "Below the 200 - needs a close back above" : "Above the 50 & 200 - trend ok"
 planCol = planTxt == "Above the 50 & 200 - trend ok" or planTxt == "Out of downtrend - 20 reclaimed, above 200" ? color.lime : planTxt == "Below the 50 - day trade only" ? color.orange : planTxt == "-" ? color.gray : color.red
 
+f_wkTrend() =>
+    var float wPh1 = na
+    var float wPh2 = na
+    var float wPl1 = na
+    var float wPl2 = na
+    wPh = ta.pivothigh(high, 3, 3)
+    wPl = ta.pivotlow(low, 3, 3)
+    if not na(wPh)
+        wPh2 := wPh1
+        wPh1 := wPh
+    if not na(wPl)
+        wPl2 := wPl1
+        wPl1 := wPl
+    wReady = not na(wPh2) and not na(wPl2)
+    wReady and wPh1 > wPh2 and wPl1 > wPl2 ? "Uptrend" : wReady and wPh1 < wPh2 and wPl1 < wPl2 ? "Downtrend" : wReady ? "Sideways" : "-"
+
+wkTrend = request.security(syminfo.tickerid, "W", f_wkTrend(), lookahead=barmerge.lookahead_off)
+wkCol   = wkTrend == "Uptrend" ? color.lime : wkTrend == "Downtrend" ? color.red : wkTrend == "-" ? color.gray : color.yellow
+trTxt   = na(dC) or na(dS20up) or na(dS50up) or na(dS200) ? "-" : dS20up and dS50up and dC > dS200 ? "Uptrend - 20/50 rising, above 200" : dC < dS200 and not dS50up ? "Downtrend - below 200, 50 falling" : dC > dS200 ? "Above 200 - 20/50 not both rising" : "Below 200 - 50 rising"
+trCol   = trTxt == "Uptrend - 20/50 rising, above 200" ? color.lime : trTxt == "Downtrend - below 200, 50 falling" ? color.red : trTxt == "Above 200 - 20/50 not both rising" ? color.yellow : trTxt == "-" ? color.gray : color.orange
+
 // HUD
 posT = hudPos == "Middle Right" ? position.middle_right : hudPos == "Bottom Right" ? position.bottom_right : hudPos == "Top Left" ? position.top_left : hudPos == "Bottom Left" ? position.bottom_left : position.top_right
-var table hud = table.new(posT, 2, 9, bgcolor=color.new(#0d1318, 5), frame_color=color.new(color.gray, 60), frame_width=1, border_color=color.new(color.gray, 85), border_width=1)
+var table hud = table.new(posT, 2, 8, bgcolor=color.new(#0d1318, 5), frame_color=color.new(color.gray, 60), frame_width=1, border_color=color.new(color.gray, 85), border_width=1)
 
 hudTxt = hudSize == "Small" ? size.small : hudSize == "Large" ? size.large : hudSize == "Huge" ? size.huge : size.normal
 f_row(t, r, key, val, c) =>
@@ -1042,20 +1069,18 @@ if showHUD and barstate.islast
     tfTag   = lockLevels ? " (" + levelTf + ")" : ""
     rsiTxt  = na(Lrsi) ? "-" : str.tostring(Lrsi, "#.0") + (Lrsi >= 70 ? " overbought" : Lrsi <= 30 ? " oversold" : Lrsi <= 35 ? " in the 30-35 lane" : Lrsi >= 50 ? " bullish" : " bearish")
     rsiCol  = na(Lrsi) ? color.gray : Lrsi >= 70 ? color.red : Lrsi <= 35 ? color.lime : Lrsi >= 50 ? color.lime : color.orange
-    // Lean HUD (trader directive 2026-10-04): pattern + status + RSI + YTD only. Ext·20SMA, the
-    // volume row and the Zanger volume-ratio block were cut — prices/levels live on the chart lines.
+    // HUD rows (v2027.01.01.1, Victor 2027-01-01): the Pattern, Day and
+    // Structure rows are removed; Weekly trend and Trend rows are added.
+    // Prices/levels live on the chart lines, not in the HUD.
     f_row(hud, 0, "PATTERN HUD", syminfo.ticker + tfTag, color.white)
-    f_row(hud, 1, "Pattern", La ? Lpat : "None", La ? color.white : color.gray)
-    f_row(hud, 2, "Status", La ? Lstat : "-", La ? LstC : color.gray)
-    f_row(hud, 3, "RSI 14", rsiTxt, rsiCol)
-    f_row(hud, 4, "YTD", na(_ytdPct) ? "-" : (_ytdPct >= 0 ? "+" : "") + str.tostring(_ytdPct, "#.#") + "%", na(_ytdPct) ? color.gray : _ytdPct >= 0 ? color.lime : color.red)
-    // Market row added at Victor's direction 2026-10-11 (supersedes the lean-HUD cut for this row).
+    f_row(hud, 1, "Status", La ? Lstat : "-", La ? LstC : color.gray)
+    f_row(hud, 2, "RSI 14", rsiTxt, rsiCol)
+    f_row(hud, 3, "YTD", na(_ytdPct) ? "-" : (_ytdPct >= 0 ? "+" : "") + str.tostring(_ytdPct, "#.#") + "%", na(_ytdPct) ? color.gray : _ytdPct >= 0 ? color.lime : color.red)
+    // Market row added at Victor's direction 2026-10-11.
     if showMkt
-        f_row(hud, 5, "Market", mktTxt, mktCol)
-    // Trading Plan rows (Victor, 2026-11-23): the day's type and structure,
-    // and where the name sits against the plan's chart rules — plain words.
-    f_row(hud, 6, "Day", dayTxt, dayCol)
-    f_row(hud, 7, "Structure", strTxt, strCol)
-    f_row(hud, 8, "Plan", planTxt, planCol)
+        f_row(hud, 4, "Market", mktTxt, mktCol)
+    f_row(hud, 5, "Weekly trend", wkTrend, wkCol)
+    f_row(hud, 6, "Trend", trTxt, trCol)
+    f_row(hud, 7, "Plan", planTxt, planCol)
     // © bolofbaba
 
