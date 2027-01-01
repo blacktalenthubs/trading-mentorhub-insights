@@ -1,5 +1,10 @@
 //@version=5
-// TBA Patterns + SMA — v2027.01.01.5
+// TBA Patterns + SMA — v2027.01.01.6
+// v2027.01.01.6 — stop rows reworked (Victor, 2027-01-01): one row per
+// stop he uses — Stop 1%, Stop 1.5%, Stop 2% max (each shows its stop
+// price) and Stop PDL break (shows the % that stop would cost plus its
+// price, red when over his 2% max). Replaces the two combined rows
+// from v2027.01.01.4. Nothing else changed.
 // v2027.01.01.5 — 21 SMA + default lines (Victor, 2027-01-01): the
 // script's fast SMA is now the 21 (was 20) — plotted set, the HUD
 // Plan/Trend daily reads, and the open-location labels all use 21,
@@ -79,7 +84,7 @@
 // v2026.10.28.1 — added the SMA support webhook family (8/21/50 daily SMA
 // support, rules swing_sma<N>_support) next to the TBA breakout hook, for
 // Victor's Pine-vs-scanner evaluation. No dedup in the Pine by design.
-indicator("TBA-2027 v2027.01.01.5", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
+indicator("TBA-2027 v2027.01.01.6", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
 
 g1 = "Swings"
 pivLen  = input.int(5, "Swing pivot length", minval=2, group=g1)
@@ -1071,19 +1076,21 @@ wkCol   = wkTrend == "Uptrend" ? color.lime : wkTrend == "Downtrend" ? color.red
 trTxt   = na(dC) or na(dS21up) or na(dS50up) or na(dS200) ? "-" : dS21up and dS50up and dC > dS200 ? "Uptrend - 21/50 rising, above 200" : dC < dS200 and not dS50up ? "Downtrend - below 200, 50 falling" : dC > dS200 ? "Above 200 - 21/50 not both rising" : "Below 200 - 50 rising"
 trCol   = trTxt == "Uptrend - 21/50 rising, above 200" ? color.lime : trTxt == "Downtrend - below 200, 50 falling" ? color.red : trTxt == "Above 200 - 21/50 not both rising" ? color.yellow : trTxt == "-" ? color.gray : color.orange
 
-// Stop rows (Victor, 2027-01-01): a long taken at the current price —
-// the % lost if the stop is a break of the prior day's low, and the
-// fixed stop prices at 1% / 1.5% / 2% (2% is his max per trade). The
-// PDL row turns red when that stop costs more than the 2% max, or when
-// price is already below the PDL (the stop is already gone).
-pdlLoss = na(dC) or na(dPdl) or dC == 0 ? na : (dC - dPdl) / dC * 100
-lossTxt = na(pdlLoss) ? "-" : dC <= dPdl ? "Below PDL now" : "-" + str.tostring(pdlLoss, "#.##") + "% · stop " + str.tostring(dPdl, format.mintick)
-lossCol = lossTxt == "-" ? color.gray : lossTxt == "Below PDL now" or pdlLoss > 2.0 ? color.red : color.lime
-stpTxt  = na(dC) ? "-" : str.tostring(dC * 0.99, format.mintick) + " · " + str.tostring(dC * 0.985, format.mintick) + " · " + str.tostring(dC * 0.98, format.mintick)
+// Stop rows (Victor, 2027-01-01): for a long taken at the current
+// price, one row per stop he uses — the fixed 1% / 1.5% / 2% stops
+// (2% is his max per trade) show their stop price; the PDL-break stop
+// shows the % that stop would cost plus its price, and turns red when
+// that loss exceeds the 2% max or price is already below the PDL.
+pdlLoss  = na(dC) or na(dPdl) or dC == 0 ? na : (dC - dPdl) / dC * 100
+stp1Txt  = na(dC) ? "-" : str.tostring(dC * 0.99, format.mintick)
+stp15Txt = na(dC) ? "-" : str.tostring(dC * 0.985, format.mintick)
+stp2Txt  = na(dC) ? "-" : str.tostring(dC * 0.98, format.mintick)
+pdlTxt   = na(pdlLoss) ? "-" : dC <= dPdl ? "Below PDL now" : "-" + str.tostring(pdlLoss, "#.##") + "% · " + str.tostring(dPdl, format.mintick)
+pdlCol   = pdlTxt == "-" ? color.gray : pdlTxt == "Below PDL now" or pdlLoss > 2.0 ? color.red : color.lime
 
 // HUD
 posT = hudPos == "Middle Right" ? position.middle_right : hudPos == "Bottom Right" ? position.bottom_right : hudPos == "Top Left" ? position.top_left : hudPos == "Bottom Left" ? position.bottom_left : position.top_right
-var table hud = table.new(posT, 2, 10, bgcolor=color.new(#0d1318, 5), frame_color=color.new(color.gray, 60), frame_width=1, border_color=color.new(color.gray, 85), border_width=1)
+var table hud = table.new(posT, 2, 12, bgcolor=color.new(#0d1318, 5), frame_color=color.new(color.gray, 60), frame_width=1, border_color=color.new(color.gray, 85), border_width=1)
 
 hudTxt = hudSize == "Small" ? size.small : hudSize == "Large" ? size.large : hudSize == "Huge" ? size.huge : size.normal
 f_row(t, r, key, val, c) =>
@@ -1109,7 +1116,9 @@ if showHUD and barstate.islast
     f_row(hud, 5, "Weekly trend", wkTrend, wkCol)
     f_row(hud, 6, "Trend", trTxt, trCol)
     f_row(hud, 7, "Plan", planTxt, planCol)
-    f_row(hud, 8, "% Loss to PDL", lossTxt, lossCol)
-    f_row(hud, 9, "Stops 1/1.5/2%", stpTxt, color.white)
+    f_row(hud, 8, "Stop 1%", stp1Txt, color.white)
+    f_row(hud, 9, "Stop 1.5%", stp15Txt, color.white)
+    f_row(hud, 10, "Stop 2% max", stp2Txt, color.white)
+    f_row(hud, 11, "Stop PDL break", pdlTxt, pdlCol)
     // © bolofbaba
 
