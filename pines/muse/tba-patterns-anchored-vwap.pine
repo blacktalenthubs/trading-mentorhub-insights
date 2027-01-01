@@ -1,5 +1,11 @@
 //@version=5
-// TBA Patterns + SMA — v2027.01.01.3
+// TBA Patterns + SMA — v2027.01.01.4
+// v2027.01.01.4 — HUD gains two stop rows (Victor, 2027-01-01): "% Loss
+// to PDL" — the % a long from the current price loses if the stop is a
+// break of the prior day's low, with the stop price (red when that loss
+// exceeds his 2% max per trade, or when price is already below the
+// PDL) — and "Stops 1/1.5/2%", the fixed stop prices at 1%, 1.5% and
+// 2% (his max) below the current price. Display only; alerts unchanged.
 // v2027.01.01.3 — indicator renamed (Victor, 2027-01-01): the chart
 // legend now reads "TBA-2027" (version kept after the name so the
 // legend still proves which copy is running). Nothing else changed.
@@ -65,7 +71,7 @@
 // v2026.10.28.1 — added the SMA support webhook family (8/21/50 daily SMA
 // support, rules swing_sma<N>_support) next to the TBA breakout hook, for
 // Victor's Pine-vs-scanner evaluation. No dedup in the Pine by design.
-indicator("TBA-2027 v2027.01.01.3", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
+indicator("TBA-2027 v2027.01.01.4", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
 
 g1 = "Swings"
 pivLen  = input.int(5, "Swing pivot length", minval=2, group=g1)
@@ -1032,7 +1038,7 @@ if showPortHook and barstate.isconfirmed and recTestP and not recTestP[1] and no
 // turn confirms a few weeks after it prints — the price of a confirmed
 // swing. TREND is the daily read: the 20 and 50 rising (vs 5 days ago)
 // with price above the 200, in plain words.
-[dC, dS20, dS20dn, dS50, dS200, dS20up, dS50up] = request.security(syminfo.tickerid, "D", [close, ta.sma(close, 20), ta.sma(close, 20) < ta.sma(close, 20)[5], ta.sma(close, 50), ta.sma(close, 200), ta.sma(close, 20) > ta.sma(close, 20)[5], ta.sma(close, 50) > ta.sma(close, 50)[5]], lookahead=barmerge.lookahead_off)
+[dC, dS20, dS20dn, dS50, dS200, dS20up, dS50up, dPdl] = request.security(syminfo.tickerid, "D", [close, ta.sma(close, 20), ta.sma(close, 20) < ta.sma(close, 20)[5], ta.sma(close, 50), ta.sma(close, 200), ta.sma(close, 20) > ta.sma(close, 20)[5], ta.sma(close, 50) > ta.sma(close, 50)[5], low[1]], lookahead=barmerge.lookahead_off)
 planTxt = na(dC) or na(dS20) ? "-" : dS20dn and dC < dS20 ? "Falling 20 overhead - first resistance" : dS20dn and dC >= dS20 and not na(dS200) and dC > dS200 ? "Out of downtrend - 20 reclaimed, above 200" : not na(dS50) and dC < dS50 ? "Below the 50 - day trade only" : not na(dS200) and dC < dS200 ? "Below the 200 - needs a close back above" : "Above the 50 & 200 - trend ok"
 planCol = planTxt == "Above the 50 & 200 - trend ok" or planTxt == "Out of downtrend - 20 reclaimed, above 200" ? color.lime : planTxt == "Below the 50 - day trade only" ? color.orange : planTxt == "-" ? color.gray : color.red
 
@@ -1057,9 +1063,19 @@ wkCol   = wkTrend == "Uptrend" ? color.lime : wkTrend == "Downtrend" ? color.red
 trTxt   = na(dC) or na(dS20up) or na(dS50up) or na(dS200) ? "-" : dS20up and dS50up and dC > dS200 ? "Uptrend - 20/50 rising, above 200" : dC < dS200 and not dS50up ? "Downtrend - below 200, 50 falling" : dC > dS200 ? "Above 200 - 20/50 not both rising" : "Below 200 - 50 rising"
 trCol   = trTxt == "Uptrend - 20/50 rising, above 200" ? color.lime : trTxt == "Downtrend - below 200, 50 falling" ? color.red : trTxt == "Above 200 - 20/50 not both rising" ? color.yellow : trTxt == "-" ? color.gray : color.orange
 
+// Stop rows (Victor, 2027-01-01): a long taken at the current price —
+// the % lost if the stop is a break of the prior day's low, and the
+// fixed stop prices at 1% / 1.5% / 2% (2% is his max per trade). The
+// PDL row turns red when that stop costs more than the 2% max, or when
+// price is already below the PDL (the stop is already gone).
+pdlLoss = na(dC) or na(dPdl) or dC == 0 ? na : (dC - dPdl) / dC * 100
+lossTxt = na(pdlLoss) ? "-" : dC <= dPdl ? "Below PDL now" : "-" + str.tostring(pdlLoss, "#.##") + "% · stop " + str.tostring(dPdl, format.mintick)
+lossCol = lossTxt == "-" ? color.gray : lossTxt == "Below PDL now" or pdlLoss > 2.0 ? color.red : color.lime
+stpTxt  = na(dC) ? "-" : str.tostring(dC * 0.99, format.mintick) + " · " + str.tostring(dC * 0.985, format.mintick) + " · " + str.tostring(dC * 0.98, format.mintick)
+
 // HUD
 posT = hudPos == "Middle Right" ? position.middle_right : hudPos == "Bottom Right" ? position.bottom_right : hudPos == "Top Left" ? position.top_left : hudPos == "Bottom Left" ? position.bottom_left : position.top_right
-var table hud = table.new(posT, 2, 8, bgcolor=color.new(#0d1318, 5), frame_color=color.new(color.gray, 60), frame_width=1, border_color=color.new(color.gray, 85), border_width=1)
+var table hud = table.new(posT, 2, 10, bgcolor=color.new(#0d1318, 5), frame_color=color.new(color.gray, 60), frame_width=1, border_color=color.new(color.gray, 85), border_width=1)
 
 hudTxt = hudSize == "Small" ? size.small : hudSize == "Large" ? size.large : hudSize == "Huge" ? size.huge : size.normal
 f_row(t, r, key, val, c) =>
@@ -1085,5 +1101,7 @@ if showHUD and barstate.islast
     f_row(hud, 5, "Weekly trend", wkTrend, wkCol)
     f_row(hud, 6, "Trend", trTxt, trCol)
     f_row(hud, 7, "Plan", planTxt, planCol)
+    f_row(hud, 8, "% Loss to PDL", lossTxt, lossCol)
+    f_row(hud, 9, "Stops 1/1.5/2%", stpTxt, color.white)
     // © bolofbaba
 
