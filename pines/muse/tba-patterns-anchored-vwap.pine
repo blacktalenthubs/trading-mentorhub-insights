@@ -1,5 +1,12 @@
 //@version=5
-// TBA Patterns + SMA — v2027.01.01.8
+// TBA Patterns + SMA — v2027.01.01.9
+// v2027.01.01.9 — fifth stop row (Victor, 2027-01-01): "Stop PDH/PWH
+// break" — for a long bought on a break of PDH or PWH, the stop is
+// the break itself: if price falls back below the level it broke, the
+// break failed and he is out. The row shows the $ risk, the %, and the
+// level, priced off the highest broken level under price; it reads
+// "No break yet" before any break, and turns red over the 2% max like
+// the PDL row. Nothing else changed.
 // v2027.01.01.8 — stop rows now show the DOLLAR risk (Victor,
 // 2027-01-01): a "Position size $" input (default $50,000; he raises
 // it per chart, up to ~$150k for index trades) and each stop row leads
@@ -93,7 +100,7 @@
 // v2026.10.28.1 — added the SMA support webhook family (8/21/50 daily SMA
 // support, rules swing_sma<N>_support) next to the TBA breakout hook, for
 // Victor's Pine-vs-scanner evaluation. No dedup in the Pine by design.
-indicator("TBA-2027 v2027.01.01.8", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
+indicator("TBA-2027 v2027.01.01.9", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
 
 g1 = "Swings"
 pivLen  = input.int(5, "Swing pivot length", minval=2, group=g1)
@@ -1101,9 +1108,21 @@ stp2Txt  = na(dC) ? "-" : "-$" + str.tostring(posSize * 0.02, "#,###") + " · -2
 pdlTxt   = na(pdlLoss) ? "-" : dC <= dPdl ? "Below PDL now" : "-$" + str.tostring(pdlLoss / 100 * posSize, "#,###") + " · -" + str.tostring(pdlLoss, "#.##") + "% · " + str.tostring(dPdl, format.mintick)
 pdlCol   = pdlTxt == "-" ? color.gray : pdlTxt == "Below PDL now" or pdlLoss > 2.0 ? color.red : color.lime
 
+// Break stop (Victor, 2027-01-01): buying a break of PDH or PWH, the
+// stop is the break itself — price falls back below the level it
+// broke and the trade is over. Priced off the highest broken level
+// under the current price (the nearest one); before any break, the
+// row reads "No break yet".
+brkC1   = not na(lvlPdh) and not na(dC) and lvlPdh < dC ? lvlPdh : na
+brkC2   = not na(lvlPwh) and not na(dC) and lvlPwh < dC ? lvlPwh : na
+brkLvl  = na(brkC1) ? brkC2 : na(brkC2) ? brkC1 : math.max(brkC1, brkC2)
+brkLoss = na(brkLvl) or na(dC) or dC == 0 ? na : (dC - brkLvl) / dC * 100
+brkTxt  = na(brkLoss) ? "No break yet" : "-$" + str.tostring(brkLoss / 100 * posSize, "#,###") + " · -" + str.tostring(brkLoss, "#.##") + "% · " + str.tostring(brkLvl, format.mintick)
+brkCol  = na(brkLoss) ? color.gray : brkLoss > 2.0 ? color.red : color.lime
+
 // HUD
 posT = hudPos == "Middle Right" ? position.middle_right : hudPos == "Bottom Right" ? position.bottom_right : hudPos == "Top Left" ? position.top_left : hudPos == "Bottom Left" ? position.bottom_left : position.top_right
-var table hud = table.new(posT, 2, 12, bgcolor=color.new(#0d1318, 5), frame_color=color.new(color.gray, 60), frame_width=1, border_color=color.new(color.gray, 85), border_width=1)
+var table hud = table.new(posT, 2, 13, bgcolor=color.new(#0d1318, 5), frame_color=color.new(color.gray, 60), frame_width=1, border_color=color.new(color.gray, 85), border_width=1)
 
 hudTxt = hudSize == "Small" ? size.small : hudSize == "Large" ? size.large : hudSize == "Huge" ? size.huge : size.normal
 f_row(t, r, key, val, c) =>
@@ -1133,5 +1152,6 @@ if showHUD and barstate.islast
     f_row(hud, 9, "Stop 1.5%", stp15Txt, color.white)
     f_row(hud, 10, "Stop 2% max", stp2Txt, color.white)
     f_row(hud, 11, "Stop PDL break", pdlTxt, pdlCol)
+    f_row(hud, 12, "Stop PDH/PWH break", brkTxt, brkCol)
     // © bolofbaba
 
