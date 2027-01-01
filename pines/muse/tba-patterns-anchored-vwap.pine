@@ -1,5 +1,12 @@
 //@version=5
-// TBA Patterns + SMA — v2026.12.28.2
+// TBA Patterns + SMA — v2026.12.31.1
+// v2026.12.31.1 — PORT (Victor, 2026-12-31): the paused TBA watch lane's
+// remaining events are added as a fourth webhook family — Former TBA break,
+// Past TBA break (both with the lane's gap variant), Inner TBA break,
+// support bounce, and recent-low retest — ported from tba_watch.py's
+// step_day with its definitions unchanged (close through the locked daily
+// line, 0.3% test zone, once per day per kind). Until now those lines were
+// drawn but read by no alert. Everything else is exactly v2026.12.28.2.
 // v2026.12.28.2 — weekly 8 / 20 SMA plots removed (Victor, 2026-12-28) and
 // the HUD now defaults to Bottom Right. Nothing else changed.
 // v2026.12.28.1 — CLEANUP (Victor, 2026-12-28): the EMAs, the anchored /
@@ -43,7 +50,7 @@
 // v2026.10.28.1 — added the SMA support webhook family (8/21/50 daily SMA
 // support, rules swing_sma<N>_support) next to the TBA breakout hook, for
 // Victor's Pine-vs-scanner evaluation. No dedup in the Pine by design.
-indicator("TBA Patterns + SMA v2026.12.28.2", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
+indicator("TBA Patterns + SMA v2026.12.31.1", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
 
 g1 = "Swings"
 pivLen  = input.int(5, "Swing pivot length", minval=2, group=g1)
@@ -943,6 +950,62 @@ if showLvlHook and barstate.isconfirmed and brkPmh
     alert(f_lvlMsg("swing_pmh_breakout", low, "PMH breakout - closed above " + str.tostring(lvlPmh, format.mintick)), alert.freq_once_per_bar_close)
 if showLvlHook and barstate.isconfirmed and retPmh and not retPmh[1]
     alert(f_lvlMsg("swing_pmh_breakout_retest", low, "PMH breakout retest - tested " + str.tostring(lvlPmh, format.mintick) + " from above, closed above"), alert.freq_once_per_bar_close)
+
+// ── Former / Past TBA + support / recent-low webhook (Victor, 2026-12-31) ──
+// Port of the paused TBA watch lane's remaining events (tba_watch.py step_day),
+// which the webhook families above never carried: the Former TBA, Past TBA,
+// support and recent-low lines were drawn but read by no alert. Definitions are
+// the lane's exactly. A break is a bar CLOSE through the locked daily line
+// whose previous bar close was at or below it (for the day's first bar the
+// previous close is yesterday's last bar — the lane's prior-daily-close
+// reference on an RTH chart). Former / Past also fire the GAP variant: the day
+// opened above the line, the prior close was at or below it, and the day's
+// first close holds above. Support bounce and recent-low retest use the lane's
+// test — the bar's low reaches the 0.3% zone above the line and the close
+// holds above it — edge-triggered on the test itself. Every event fires ONCE
+// per day per kind (the lane's fired set), reset on the day's first bar.
+// Payloads mirror the level family (f_lvlMsg shape, stop = the bar's low).
+g16 = "Former/Past + retest webhook (swing feed)"
+showPortHook = input.bool(true, "Send Former/Past breaks, inner break, support bounce + recent-low retest to the swing webhook", group=g16)
+
+// Day roll for the fired set, stepped on the chart's own time (the change of
+// the daily timestamp), never on a fetched series' time.
+portFirstBar = ta.change(time("D")) != 0
+var bool pFmrFired = false
+var bool pPstFired = false
+var bool pInFired  = false
+var bool pSupFired = false
+var bool pRecFired = false
+if portFirstBar
+    pFmrFired := false
+    pPstFired := false
+    pInFired  := false
+    pSupFired := false
+    pRecFired := false
+
+fmrBrk = not na(LfTba) and close > LfTba and close[1] <= LfTba
+pstBrk = not na(LpTba) and close > LpTba and close[1] <= LpTba
+fmrGap = portFirstBar and not na(LfTba) and dayOpen > LfTba and close[1] <= LfTba and close > LfTba
+pstGap = portFirstBar and not na(LpTba) and dayOpen > LpTba and close[1] <= LpTba and close > LpTba
+inBrkP   = LinOK and not na(LinC) and close > LinC and close[1] <= LinC
+supTestP = not na(LsupL) and low <= LsupL * 1.003 and close > LsupL
+recTestP = not na(LrecL) and low <= LrecL * 1.003 and close > LrecL
+
+if showPortHook and barstate.isconfirmed and (fmrBrk or fmrGap) and not pFmrFired
+    alert(f_lvlMsg("swing_former_tba_breakout", low, (fmrGap ? "Former TBA break (gap) - opened above " : "Former TBA break - closed above ") + str.tostring(LfTba, format.mintick)), alert.freq_once_per_bar_close)
+    pFmrFired := true
+if showPortHook and barstate.isconfirmed and (pstBrk or pstGap) and not pPstFired
+    alert(f_lvlMsg("swing_past_tba_breakout", low, (pstGap ? "Past TBA break (gap) - opened above " : "Past TBA break - closed above ") + str.tostring(LpTba, format.mintick)), alert.freq_once_per_bar_close)
+    pPstFired := true
+if showPortHook and barstate.isconfirmed and inBrkP and not pInFired
+    alert(f_lvlMsg("swing_inner_tba_breakout", low, "Inner TBA break - closed above " + str.tostring(LinC, format.mintick)), alert.freq_once_per_bar_close)
+    pInFired := true
+if showPortHook and barstate.isconfirmed and supTestP and not supTestP[1] and not pSupFired
+    alert(f_lvlMsg("swing_support_bounce", low, "Support bounce - tested " + str.tostring(LsupL, format.mintick) + " (" + LsupT + "), closed above"), alert.freq_once_per_bar_close)
+    pSupFired := true
+if showPortHook and barstate.isconfirmed and recTestP and not recTestP[1] and not pRecFired
+    alert(f_lvlMsg("swing_recent_low_retest", low, "Recent low retest - tested " + str.tostring(LrecL, format.mintick) + ", closed above"), alert.freq_once_per_bar_close)
+    pRecFired := true
 
 // ── Day structure + plan state (Victor, 2026-11-23: the Trading Plan's day
 // read and chart rules in the HUD, in plain words) ──
