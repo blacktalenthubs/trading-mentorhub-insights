@@ -1,5 +1,8 @@
 //@version=5
-// TBA Patterns + SMA — v2027.01.01.2
+// TBA Patterns + SMA — v2027.01.01.3
+// v2027.01.01.3 — indicator renamed (Victor, 2027-01-01): the chart
+// legend now reads "TBA-2027" (version kept after the name so the
+// legend still proves which copy is running). Nothing else changed.
 // v2027.01.01.2 — SMA support family trimmed (Victor, 2027-01-01): only
 // the 21 and 50 SMA support alerts remain; the 8 SMA support alert and
 // its daily fetch are removed. 16 webhook alerts now. Nothing else
@@ -62,7 +65,7 @@
 // v2026.10.28.1 — added the SMA support webhook family (8/21/50 daily SMA
 // support, rules swing_sma<N>_support) next to the TBA breakout hook, for
 // Victor's Pine-vs-scanner evaluation. No dedup in the Pine by design.
-indicator("TBA Patterns + SMA v2027.01.01.2", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
+indicator("TBA-2027 v2027.01.01.3", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
 
 g1 = "Swings"
 pivLen  = input.int(5, "Swing pivot length", minval=2, group=g1)
