@@ -1,5 +1,13 @@
 //@version=5
-// TBA Patterns + SMA — v2027.01.01.4
+// TBA Patterns + SMA — v2027.01.01.5
+// v2027.01.01.5 — 21 SMA + default lines (Victor, 2027-01-01): the
+// script's fast SMA is now the 21 (was 20) — plotted set, the HUD
+// Plan/Trend daily reads, and the open-location labels all use 21,
+// matching the 21 SMA support alert. DEFAULT LINES: SMAs 21 / 50 / 200
+// only (250 now defaults off; 5 / 8 stay off) and, of the level lines,
+// all TBA lines (TBA, Former, Past, Inner) + Recent low only — Stop,
+// Support, Resistance and Today's open now default off. Every line and
+// SMA can still be switched on in settings. Alerts unchanged.
 // v2027.01.01.4 — HUD gains two stop rows (Victor, 2027-01-01): "% Loss
 // to PDL" — the % a long from the current price loses if the stop is a
 // break of the prior day's low, with the stop price (red when that loss
@@ -71,7 +79,7 @@
 // v2026.10.28.1 — added the SMA support webhook family (8/21/50 daily SMA
 // support, rules swing_sma<N>_support) next to the TBA breakout hook, for
 // Victor's Pine-vs-scanner evaluation. No dedup in the Pine by design.
-indicator("TBA-2027 v2027.01.01.4", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
+indicator("TBA-2027 v2027.01.01.5", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
 
 g1 = "Swings"
 pivLen  = input.int(5, "Swing pivot length", minval=2, group=g1)
@@ -151,16 +159,16 @@ showHUD  = input.bool(true, "Show HUD", group=g5)
 hudPos   = input.string("Bottom Right", "HUD position", options=["Top Right", "Middle Right", "Bottom Right", "Top Left", "Bottom Left"], group=g5)
 hudSize  = input.string("Small", "HUD text size", options=["Small", "Normal", "Large", "Huge"], group=g5)
 
-gS = "SMAs (5 / 8 / 20 / 50 / 200 / 250)"
+gS = "SMAs (5 / 8 / 21 / 50 / 200 / 250)"
 showS5   = input.bool(false, "5 SMA",  inline="s",  group=gS)
 showS8   = input.bool(false, "8 SMA",   inline="s",  group=gS)
-showS20  = input.bool(true, "20 SMA",  inline="s",  group=gS)
+showS21  = input.bool(true, "21 SMA",  inline="s",  group=gS)
 showS50  = input.bool(true, "50 SMA",  inline="s",  group=gS)
 showS200 = input.bool(true, "200 SMA", inline="s",  group=gS)
-showS250 = input.bool(true, "250 SMA", inline="s",  group=gS)
+showS250 = input.bool(false, "250 SMA", inline="s",  group=gS)
 colS5    = input.color(#EC407A, "5",   inline="sc", group=gS)
 colS8    = input.color(#26A69A, "8",   inline="sc", group=gS)
-colS20   = input.color(#9C27B0, "20",  inline="sc", group=gS)
+colS21   = input.color(#9C27B0, "21",  inline="sc", group=gS)
 colS50   = input.color(#FFEB3B, "50",  inline="sc", group=gS)
 colS200  = input.color(#FF0000, "200", inline="sc", group=gS)
 colS250  = input.color(#90A4AE, "250", inline="sc", group=gS)
@@ -195,14 +203,14 @@ f_sma(simple int len) =>
     emaLock ? request.security(syminfo.tickerid, emaTf, ta.sma(close, len)[1], lookahead=barmerge.lookahead_on) : ta.sma(close, len)
 sma5v   = f_sma(5)
 sma8v   = f_sma(8)
-sma20v  = f_sma(20)
+sma21v  = f_sma(21)
 sma50v  = f_sma(50)
 sma200v = f_sma(200)
 sma250v = f_sma(250)
-// SMAs 5 / 8 / 20 / 50 / 200 / 250 — structural levels (match the scanner), on the lock above.
+// SMAs 5 / 8 / 21 / 50 / 200 / 250 — structural levels (match the scanner), on the lock above.
 plot(showS5   ? sma5v   : na, "5 SMA",   color=color.new(colS5, 0),   linewidth=1)
 plot(showS8   ? sma8v   : na, "8 SMA",   color=color.new(colS8, 0),   linewidth=1)
-plot(showS20  ? sma20v  : na, "20 SMA",  color=color.new(colS20, 0),  linewidth=4)
+plot(showS21  ? sma21v  : na, "21 SMA",  color=color.new(colS21, 0),  linewidth=4)
 plot(showS50  ? sma50v  : na, "50 SMA",  color=color.new(colS50, 0),  linewidth=4)
 plot(showS200 ? sma200v : na, "200 SMA", color=color.new(colS200, 0), linewidth=4)
 plot(showS250 ? sma250v : na, "250 SMA", color=color.new(colS250, 0), linewidth=4)
@@ -639,11 +647,11 @@ alertcondition(rsTell0 and not rsTell0[1], "RS line leading in base", "{{ticker}
 // ── Line styles — colour · width · solid/dashed/dotted for every drawn level ──
 gLn  = "Line styles"
 f_lstyle(string s) => s == "solid" ? line.style_solid : s == "dotted" ? line.style_dotted : line.style_dashed
-// Where did it OPEN relative to the 8/20/50/200 SMAs — "above all SMA" / "below all SMA", or the
+// Where did it OPEN relative to the 8/21/50/200 SMAs — "above all SMA" / "below all SMA", or the
 // nearest SMA above (overhead) + nearest below (support) when the open sits inside the stack.
-f_openLoc(float o, float s8, float s20, float s50, float s200) =>
-    _v = array.from(s8, s20, s50, s200)
-    _n = array.from("8", "20", "50", "200")
+f_openLoc(float o, float s8, float s21, float s50, float s200) =>
+    _v = array.from(s8, s21, s50, s200)
+    _n = array.from("8", "21", "50", "200")
     // The open counts as ABOVE a SMA (support) only when it CLEARS it by >0.1% — opening right AT
     // the line means the SMA is still resistance, so it counts as below/overhead.
     _buf = 0.001
@@ -695,11 +703,11 @@ shTba = input.bool(true, "TBA", inline = "L1", group = gLn)
 cTba = input.color(color.aqua, "", inline = "L1", group = gLn)
 wTba = input.int(2, "w", minval = 1, maxval = 6, inline = "L1", group = gLn)
 yTba = input.string("solid",  "", options = ["solid", "dashed", "dotted"], inline = "L1", group = gLn)
-shStp = input.bool(true, "Stop", inline = "L2", group = gLn)
+shStp = input.bool(false, "Stop", inline = "L2", group = gLn)
 cStp = input.color(color.new(color.red, 20), "", inline = "L2", group = gLn)
 wStp = input.int(1, "w", minval = 1, maxval = 6, inline = "L2", group = gLn)
 yStp = input.string("dashed", "", options = ["solid", "dashed", "dotted"], inline = "L2", group = gLn)
-shSup = input.bool(true, "Support", inline = "L3", group = gLn)
+shSup = input.bool(false, "Support", inline = "L3", group = gLn)
 cSup = input.color(color.lime, "", inline = "L3", group = gLn)
 wSup = input.int(2, "w", minval = 1, maxval = 6, inline = "L3", group = gLn)
 ySup = input.string("dashed", "", options = ["solid", "dashed", "dotted"], inline = "L3", group = gLn)
@@ -707,7 +715,7 @@ shRec = input.bool(true, "Recent low", inline = "L4", group = gLn)
 cRec = input.color(color.new(color.lime, 30), "", inline = "L4", group = gLn)
 wRec = input.int(1, "w", minval = 1, maxval = 6, inline = "L4", group = gLn)
 yRec = input.string("dotted", "", options = ["solid", "dashed", "dotted"], inline = "L4", group = gLn)
-shRes = input.bool(true, "Resistance", inline = "L5", group = gLn)
+shRes = input.bool(false, "Resistance", inline = "L5", group = gLn)
 cRes = input.color(color.new(color.red, 10), "", inline = "L5", group = gLn)
 wRes = input.int(2, "w", minval = 1, maxval = 6, inline = "L5", group = gLn)
 yRes = input.string("dotted", "", options = ["solid", "dashed", "dotted"], inline = "L5", group = gLn)
@@ -715,7 +723,7 @@ shInn = input.bool(true, "Inner TBA", inline = "L6", group = gLn)
 cInn = input.color(color.yellow, "", inline = "L6", group = gLn)
 wInn = input.int(1, "w", minval = 1, maxval = 6, inline = "L6", group = gLn)
 yInn = input.string("dotted", "", options = ["solid", "dashed", "dotted"], inline = "L6", group = gLn)
-shOpn = input.bool(true, "Today's open", inline = "L7", group = gLn)
+shOpn = input.bool(false, "Today's open", inline = "L7", group = gLn)
 cOpn = input.color(#FFB300, "", inline = "L7", group = gLn)
 wOpn = input.int(1, "w", minval = 1, maxval = 6, inline = "L7", group = gLn)
 yOpn = input.string("dotted", "", options = ["solid", "dashed", "dotted"], inline = "L7", group = gLn)
@@ -811,7 +819,7 @@ if barstate.islast
         resLb := label.new(xR, LresL, "Resistance " + str.tostring(LresL, format.mintick), style=label.style_label_left, color=cRes, textcolor=color.white, size=size.small)
     if shOpn and not na(Lopen)
         opnLn := line.new(xL, Lopen, xR, Lopen, color=cOpn, width=wOpn, style=f_lstyle(yOpn))
-        _openLoc = f_openLoc(Lopen, sma8v, sma20v, sma50v, sma200v)
+        _openLoc = f_openLoc(Lopen, sma8v, sma21v, sma50v, sma200v)
         opnLb := label.new(xR, Lopen, "Open " + str.tostring(Lopen, format.mintick) + (_openLoc == "" ? "" : "  · " + _openLoc), style=label.style_label_left, color=cOpn, textcolor=color.black, size=size.small)
 
 // ── Volume ratio — PAYLOAD ONLY (settings + display removed in the v2026.12.28.1 cleanup) ──
@@ -1036,11 +1044,11 @@ if showPortHook and barstate.isconfirmed and recTestP and not recTestP[1] and no
 // else = Sideways. It is read off confirmed weekly pivots (3 left /
 // 3 right) inside the weekly series, so the label never repaints; a
 // turn confirms a few weeks after it prints — the price of a confirmed
-// swing. TREND is the daily read: the 20 and 50 rising (vs 5 days ago)
+// swing. TREND is the daily read: the 21 and 50 rising (vs 5 days ago)
 // with price above the 200, in plain words.
-[dC, dS20, dS20dn, dS50, dS200, dS20up, dS50up, dPdl] = request.security(syminfo.tickerid, "D", [close, ta.sma(close, 20), ta.sma(close, 20) < ta.sma(close, 20)[5], ta.sma(close, 50), ta.sma(close, 200), ta.sma(close, 20) > ta.sma(close, 20)[5], ta.sma(close, 50) > ta.sma(close, 50)[5], low[1]], lookahead=barmerge.lookahead_off)
-planTxt = na(dC) or na(dS20) ? "-" : dS20dn and dC < dS20 ? "Falling 20 overhead - first resistance" : dS20dn and dC >= dS20 and not na(dS200) and dC > dS200 ? "Out of downtrend - 20 reclaimed, above 200" : not na(dS50) and dC < dS50 ? "Below the 50 - day trade only" : not na(dS200) and dC < dS200 ? "Below the 200 - needs a close back above" : "Above the 50 & 200 - trend ok"
-planCol = planTxt == "Above the 50 & 200 - trend ok" or planTxt == "Out of downtrend - 20 reclaimed, above 200" ? color.lime : planTxt == "Below the 50 - day trade only" ? color.orange : planTxt == "-" ? color.gray : color.red
+[dC, dS21, dS21dn, dS50, dS200, dS21up, dS50up, dPdl] = request.security(syminfo.tickerid, "D", [close, ta.sma(close, 21), ta.sma(close, 21) < ta.sma(close, 21)[5], ta.sma(close, 50), ta.sma(close, 200), ta.sma(close, 21) > ta.sma(close, 21)[5], ta.sma(close, 50) > ta.sma(close, 50)[5], low[1]], lookahead=barmerge.lookahead_off)
+planTxt = na(dC) or na(dS21) ? "-" : dS21dn and dC < dS21 ? "Falling 21 overhead - first resistance" : dS21dn and dC >= dS21 and not na(dS200) and dC > dS200 ? "Out of downtrend - 21 reclaimed, above 200" : not na(dS50) and dC < dS50 ? "Below the 50 - day trade only" : not na(dS200) and dC < dS200 ? "Below the 200 - needs a close back above" : "Above the 50 & 200 - trend ok"
+planCol = planTxt == "Above the 50 & 200 - trend ok" or planTxt == "Out of downtrend - 21 reclaimed, above 200" ? color.lime : planTxt == "Below the 50 - day trade only" ? color.orange : planTxt == "-" ? color.gray : color.red
 
 f_wkTrend() =>
     var float wPh1 = na
@@ -1060,8 +1068,8 @@ f_wkTrend() =>
 
 wkTrend = request.security(syminfo.tickerid, "W", f_wkTrend(), lookahead=barmerge.lookahead_off)
 wkCol   = wkTrend == "Uptrend" ? color.lime : wkTrend == "Downtrend" ? color.red : wkTrend == "-" ? color.gray : color.yellow
-trTxt   = na(dC) or na(dS20up) or na(dS50up) or na(dS200) ? "-" : dS20up and dS50up and dC > dS200 ? "Uptrend - 20/50 rising, above 200" : dC < dS200 and not dS50up ? "Downtrend - below 200, 50 falling" : dC > dS200 ? "Above 200 - 20/50 not both rising" : "Below 200 - 50 rising"
-trCol   = trTxt == "Uptrend - 20/50 rising, above 200" ? color.lime : trTxt == "Downtrend - below 200, 50 falling" ? color.red : trTxt == "Above 200 - 20/50 not both rising" ? color.yellow : trTxt == "-" ? color.gray : color.orange
+trTxt   = na(dC) or na(dS21up) or na(dS50up) or na(dS200) ? "-" : dS21up and dS50up and dC > dS200 ? "Uptrend - 21/50 rising, above 200" : dC < dS200 and not dS50up ? "Downtrend - below 200, 50 falling" : dC > dS200 ? "Above 200 - 21/50 not both rising" : "Below 200 - 50 rising"
+trCol   = trTxt == "Uptrend - 21/50 rising, above 200" ? color.lime : trTxt == "Downtrend - below 200, 50 falling" ? color.red : trTxt == "Above 200 - 21/50 not both rising" ? color.yellow : trTxt == "-" ? color.gray : color.orange
 
 // Stop rows (Victor, 2027-01-01): a long taken at the current price —
 // the % lost if the stop is a break of the prior day's low, and the
