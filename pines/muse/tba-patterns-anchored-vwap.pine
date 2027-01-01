@@ -1,5 +1,10 @@
 //@version=5
-// TBA Patterns + SMA — v2027.01.01.7
+// TBA Patterns + SMA — v2027.01.01.8
+// v2027.01.01.8 — stop rows now show the DOLLAR risk (Victor,
+// 2027-01-01): a "Position size $" input (default $50,000; he raises
+// it per chart, up to ~$150k for index trades) and each stop row leads
+// with the dollars at risk, then the % , then the stop price —
+// "-$500 · -1.00% · 1596.71". Nothing else changed.
 // v2027.01.01.7 — stop rows lead with the RISK (Victor, 2027-01-01):
 // each stop row now shows the % loss first, then the stop price —
 // "-1.00% · 1596.71" — because what he wants to see is how much he is
@@ -88,7 +93,7 @@
 // v2026.10.28.1 — added the SMA support webhook family (8/21/50 daily SMA
 // support, rules swing_sma<N>_support) next to the TBA breakout hook, for
 // Victor's Pine-vs-scanner evaluation. No dedup in the Pine by design.
-indicator("TBA-2027 v2027.01.01.7", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
+indicator("TBA-2027 v2027.01.01.8", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
 
 g1 = "Swings"
 pivLen  = input.int(5, "Swing pivot length", minval=2, group=g1)
@@ -167,6 +172,7 @@ reqTrend = input.bool(false, "Only detect above rising 50 SMA", group=g5)
 showHUD  = input.bool(true, "Show HUD", group=g5)
 hudPos   = input.string("Bottom Right", "HUD position", options=["Top Right", "Middle Right", "Bottom Right", "Top Left", "Bottom Left"], group=g5)
 hudSize  = input.string("Small", "HUD text size", options=["Small", "Normal", "Large", "Huge"], group=g5)
+posSize  = input.int(50000, "Position size $ (stop $ risk)", minval=0, step=5000, group=g5)
 
 gS = "SMAs (5 / 8 / 21 / 50 / 200 / 250)"
 showS5   = input.bool(false, "5 SMA",  inline="s",  group=gS)
@@ -1081,17 +1087,18 @@ trTxt   = na(dC) or na(dS21up) or na(dS50up) or na(dS200) ? "-" : dS21up and dS5
 trCol   = trTxt == "Uptrend - 21/50 rising, above 200" ? color.lime : trTxt == "Downtrend - below 200, 50 falling" ? color.red : trTxt == "Above 200 - 21/50 not both rising" ? color.yellow : trTxt == "-" ? color.gray : color.orange
 
 // Stop rows (Victor, 2027-01-01): for a long taken at the current
-// price, one row per stop he uses, each leading with the RISK — the %
-// he loses if that stop is hit — then the stop price. The fixed stops
-// risk 1% / 1.5% / 2% (2% is his max per trade); the PDL-break stop
-// risks whatever the distance to the prior day's low works out to,
-// and its row turns red when that exceeds the 2% max or price is
+// price, one row per stop he uses, each leading with the RISK in
+// dollars — position size (posSize input, $50k default) times the %
+// the stop costs — then the % itself, then the stop price. The fixed
+// stops risk 1% / 1.5% / 2% (2% is his max per trade); the PDL-break
+// stop risks whatever the distance to the prior day's low works out
+// to, and its row turns red when that exceeds the 2% max or price is
 // already below the PDL.
 pdlLoss  = na(dC) or na(dPdl) or dC == 0 ? na : (dC - dPdl) / dC * 100
-stp1Txt  = na(dC) ? "-" : "-1.00% · " + str.tostring(dC * 0.99, format.mintick)
-stp15Txt = na(dC) ? "-" : "-1.50% · " + str.tostring(dC * 0.985, format.mintick)
-stp2Txt  = na(dC) ? "-" : "-2.00% · " + str.tostring(dC * 0.98, format.mintick)
-pdlTxt   = na(pdlLoss) ? "-" : dC <= dPdl ? "Below PDL now" : "-" + str.tostring(pdlLoss, "#.##") + "% · " + str.tostring(dPdl, format.mintick)
+stp1Txt  = na(dC) ? "-" : "-$" + str.tostring(posSize * 0.01, "#,###") + " · -1.00% · " + str.tostring(dC * 0.99, format.mintick)
+stp15Txt = na(dC) ? "-" : "-$" + str.tostring(posSize * 0.015, "#,###") + " · -1.50% · " + str.tostring(dC * 0.985, format.mintick)
+stp2Txt  = na(dC) ? "-" : "-$" + str.tostring(posSize * 0.02, "#,###") + " · -2.00% · " + str.tostring(dC * 0.98, format.mintick)
+pdlTxt   = na(pdlLoss) ? "-" : dC <= dPdl ? "Below PDL now" : "-$" + str.tostring(pdlLoss / 100 * posSize, "#,###") + " · -" + str.tostring(pdlLoss, "#.##") + "% · " + str.tostring(dPdl, format.mintick)
 pdlCol   = pdlTxt == "-" ? color.gray : pdlTxt == "Below PDL now" or pdlLoss > 2.0 ? color.red : color.lime
 
 // HUD
