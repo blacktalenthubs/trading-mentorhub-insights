@@ -950,6 +950,15 @@ _FOURH_TYPES: frozenset[str] = frozenset({"fourh_reclaim", "fourh_reject", "four
 # there is no self-spam to dedup here either.
 _TBA_TYPES: frozenset[str] = frozenset({"swing_tba_breakout", "swing_sma8_support", "swing_sma21_support", "swing_sma50_support", "swing_pdl_reclaim", "swing_pdh_breakout", "swing_pwl_reclaim", "swing_pwh_breakout", "swing_pwh_breakout_retest", "swing_pml_reclaim", "swing_pmh_breakout", "swing_pmh_breakout_retest"})
 
+# Pine-target types (trader, 2027-01-01) — for these, the Pine script
+# (TBA-2027 v2027.01.01.12+) computes its own targets: T1 = first
+# structural level at or beyond 2R, T2 = the next level up. When the
+# payload carries target_1, Phase 4a must NOT overwrite the pair just
+# because target_2 is empty — the desk ladder produced fantasy targets
+# (ETH entry 1617 → T1 2448) that buried the Pine's. Phase 4a still
+# fills targets when the Pine sent none.
+_PINE_TARGET_TYPES: frozenset[str] = frozenset({"swing_tba_breakout", "swing_former_tba_breakout", "swing_past_tba_breakout", "swing_inner_tba_breakout", "swing_sma21_support", "swing_sma50_support"})
+
 
 def _is_tba_type(alert_type_full: str) -> bool:
     base = alert_type_full[3:] if alert_type_full.startswith("tv_") else alert_type_full
@@ -1792,12 +1801,13 @@ async def _dispatch_signal(sig) -> dict[str, Any]:
     # alert_type_full here was an UnboundLocalError that threw on EVERY alert → silent
     # total ingestion outage (#469 regression, fixed 2026-06-26).
     _atr_floor = _ts(getattr(sig, "_tv_rule", "") or "") != "Day"
-    if direction in ("BUY", "LONG") and sig.entry and not (sig.target_1 and sig.target_2):
+    _pine_targets = (getattr(sig, "_tv_rule", "") or "") in _PINE_TARGET_TYPES and bool(sig.target_1)
+    if direction in ("BUY", "LONG") and sig.entry and not _pine_targets and not (sig.target_1 and sig.target_2):
         stop = sig.stop if sig.stop else round(sig.entry * 0.995, 2)
         sig.stop = stop
         t1, t2 = _targets_for_long(sig.entry, stop, prior_day, atr_floor=_atr_floor)
         sig.target_1, sig.target_2 = t1, t2
-    elif direction == "SHORT" and sig.entry and not (sig.target_1 and sig.target_2):
+    elif direction == "SHORT" and sig.entry and not _pine_targets and not (sig.target_1 and sig.target_2):
         stop = sig.stop if sig.stop else round(sig.entry * 1.005, 2)
         sig.stop = stop
         t1, t2 = _targets_for_short(sig.entry, stop, prior_day, atr_floor=_atr_floor)
@@ -2549,7 +2559,28 @@ async def _dispatch_signal(sig) -> dict[str, Any]:
             #   - staged_pdl_held @ 08:35 doesn't block ma_bounce @ 08:45
             #   - staged_mtd_avwap_held doesn't block staged_pdh_held
             # That's the design choice — each setup type is its own signal.
-            if not _is_tba_type(alert_type_full) and await _alert_already_fired(
+            if _is_tba_type(alert_type_full):
+                # TBA same-level repeat guard (trader, 2027-01-01: "TBA
+                # signal shouldnt repeat same level within an hour").
+                # TBA types stay exempt from every other dedup and from
+                # the daily fire cap (the 2026-10-27 never-suppress rule
+                # stands); this one narrow check suppresses only a
+                # re-fire of the SAME level — same (user, symbol,
+                # direction, type) within 60 min AND within 1R of the
+                # prior entry (the band check in _is_chop_refire). A
+                # fire 1R+ away is a different level and still passes.
+                if await _alert_already_fired(
+                    db, user.id, sig.symbol, sig.direction,
+                    alert_type_full, timedelta(minutes=60),
+                    new_entry=sig.entry, new_stop=sig.stop,
+                ):
+                    logger.info(
+                        "TV webhook: TBA same-level dedup suppressed %s/%s for user %d "
+                        "(repeat within 60 min, within 1R of prior entry)",
+                        sig.symbol, alert_type_full, user.id,
+                    )
+                    continue
+            elif await _alert_already_fired(
                 db, user.id, sig.symbol, sig.direction,
                 alert_type_full, dedup_window,
                 new_entry=sig.entry, new_stop=sig.stop,
@@ -3414,6 +3445,21 @@ _LEVEL_ALERT_TYPES_FOR_PRICE_BAND = {
     "tv_staged_pml_reclaim",
     "tv_staged_pdl_proximity",
     "tv_staged_pwl_proximity",
+    # TBA family (2027-01-01) — in the band set so the TBA same-level
+    # repeat guard suppresses only within-1R re-fires, never a fresh
+    # level 1R+ away.
+    "tv_swing_tba_breakout",
+    "tv_swing_sma8_support",
+    "tv_swing_sma21_support",
+    "tv_swing_sma50_support",
+    "tv_swing_pdl_reclaim",
+    "tv_swing_pdh_breakout",
+    "tv_swing_pwl_reclaim",
+    "tv_swing_pwh_breakout",
+    "tv_swing_pwh_breakout_retest",
+    "tv_swing_pml_reclaim",
+    "tv_swing_pmh_breakout",
+    "tv_swing_pmh_breakout_retest",
 }
 
 
