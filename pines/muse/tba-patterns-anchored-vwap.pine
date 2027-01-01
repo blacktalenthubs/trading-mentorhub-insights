@@ -1,5 +1,12 @@
 //@version=5
-// TBA Patterns + SMA — v2027.01.01.9
+// TBA Patterns + SMA — v2027.01.01.10
+// v2027.01.01.10 — Oscillator row in the HUD (Victor, 2027-01-01):
+// Dan's short-term oscillator, ported unchanged from his standalone
+// Short-Term Oscillator v2026.12.01.1 — IWM close vs its 9-day SMA
+// x 100 x 15.37, clipped to +/-100, his bands +35 overbought /
+// -40 oversold — shown under the Market row as value + zone
+// ("+42.0 · Overbought"), red overbought, lime oversold. Settings in
+// their own "Oscillator (Dan-style)" group. Nothing else changed.
 // v2027.01.01.9 — fifth stop row (Victor, 2027-01-01): "Stop PDH/PWH
 // break" — for a long bought on a break of PDH or PWH, the stop is
 // the break itself: if price falls back below the level it broke, the
@@ -100,7 +107,7 @@
 // v2026.10.28.1 — added the SMA support webhook family (8/21/50 daily SMA
 // support, rules swing_sma<N>_support) next to the TBA breakout hook, for
 // Victor's Pine-vs-scanner evaluation. No dedup in the Pine by design.
-indicator("TBA-2027 v2027.01.01.9", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
+indicator("TBA-2027 v2027.01.01.10", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
 
 g1 = "Swings"
 pivLen  = input.int(5, "Swing pivot length", minval=2, group=g1)
@@ -142,6 +149,13 @@ showHook = input.bool(true, "Send TBA breakout to the swing webhook", group=g12)
 g11 = "Market regime tag (QQQ)"
 showMkt = input.bool(true, "Show market regime row in HUD", group=g11)
 mktSym  = input.symbol("NASDAQ:QQQ", "Regime index", group=g11)
+
+g12 = "Oscillator (Dan-style)"
+oscSrc   = input.symbol("AMEX:IWM", "Source symbol", group=g12)
+oscMaLen = input.int(9, "Deviation average (days)", minval=2, group=g12)
+oscScale = input.float(15.37, "Scale", minval=0.01, step=0.01, group=g12)
+oscOb    = input.float(35.0, "Overbought band", group=g12)
+oscOs    = input.float(-40.0, "Oversold band", group=g12)
 
 g10 = "RS line + dry-up (Zanger tell)"
 showRS    = input.bool(true, "RS-line tell vs SPY", group=g10)
@@ -1069,6 +1083,19 @@ if showPortHook and barstate.isconfirmed and recTestP and not recTestP[1] and no
 // swing. TREND is the daily read: the 21 and 50 rising (vs 5 days ago)
 // with price above the 200, in plain words.
 [dC, dS21, dS21dn, dS50, dS200, dS21up, dS50up, dPdl] = request.security(syminfo.tickerid, "D", [close, ta.sma(close, 21), ta.sma(close, 21) < ta.sma(close, 21)[5], ta.sma(close, 50), ta.sma(close, 200), ta.sma(close, 21) > ta.sma(close, 21)[5], ta.sma(close, 50) > ta.sma(close, 50)[5], low[1]], lookahead=barmerge.lookahead_off)
+
+// Dan-style short-term oscillator (Victor, 2027-01-01) — ported
+// unchanged from his standalone "Short-Term Oscillator · Dan-Style
+// Bands v2026.12.01.1": source close vs its 9-day SMA, x 100 x 15.37,
+// clipped to +/-100; Dan's bands, +35 overbought / -40 oversold. Read
+// off the source's daily series, so it shows the same number on every
+// chart; on intraday charts it is a live estimate until the close.
+f_oscT() =>
+    (close / ta.sma(close, oscMaLen) - 1.0) * 100.0 * oscScale
+oscRaw = request.security(oscSrc, "D", f_oscT())
+oscVal = na(oscRaw) ? na : math.max(-100.0, math.min(100.0, oscRaw))
+oscTxt = na(oscVal) ? "-" : (oscVal >= 0 ? "+" : "") + str.tostring(oscVal, "#.#") + " · " + (oscVal >= oscOb ? "Overbought" : oscVal <= oscOs ? "Oversold" : "Neutral")
+oscCol = na(oscVal) ? color.gray : oscVal >= oscOb ? color.red : oscVal <= oscOs ? color.lime : color.gray
 planTxt = na(dC) or na(dS21) ? "-" : dS21dn and dC < dS21 ? "Falling 21 overhead - first resistance" : dS21dn and dC >= dS21 and not na(dS200) and dC > dS200 ? "Out of downtrend - 21 reclaimed, above 200" : not na(dS50) and dC < dS50 ? "Below the 50 - day trade only" : not na(dS200) and dC < dS200 ? "Below the 200 - needs a close back above" : "Above the 50 & 200 - trend ok"
 planCol = planTxt == "Above the 50 & 200 - trend ok" or planTxt == "Out of downtrend - 21 reclaimed, above 200" ? color.lime : planTxt == "Below the 50 - day trade only" ? color.orange : planTxt == "-" ? color.gray : color.red
 
@@ -1122,7 +1149,7 @@ brkCol  = na(brkLoss) ? color.gray : brkLoss > 2.0 ? color.red : color.lime
 
 // HUD
 posT = hudPos == "Middle Right" ? position.middle_right : hudPos == "Bottom Right" ? position.bottom_right : hudPos == "Top Left" ? position.top_left : hudPos == "Bottom Left" ? position.bottom_left : position.top_right
-var table hud = table.new(posT, 2, 13, bgcolor=color.new(#0d1318, 5), frame_color=color.new(color.gray, 60), frame_width=1, border_color=color.new(color.gray, 85), border_width=1)
+var table hud = table.new(posT, 2, 14, bgcolor=color.new(#0d1318, 5), frame_color=color.new(color.gray, 60), frame_width=1, border_color=color.new(color.gray, 85), border_width=1)
 
 hudTxt = hudSize == "Small" ? size.small : hudSize == "Large" ? size.large : hudSize == "Huge" ? size.huge : size.normal
 f_row(t, r, key, val, c) =>
@@ -1145,13 +1172,14 @@ if showHUD and barstate.islast
     // Market row added at Victor's direction 2026-10-11.
     if showMkt
         f_row(hud, 4, "Market", mktTxt, mktCol)
-    f_row(hud, 5, "Weekly trend", wkTrend, wkCol)
-    f_row(hud, 6, "Trend", trTxt, trCol)
-    f_row(hud, 7, "Plan", planTxt, planCol)
-    f_row(hud, 8, "Stop 1%", stp1Txt, color.white)
-    f_row(hud, 9, "Stop 1.5%", stp15Txt, color.white)
-    f_row(hud, 10, "Stop 2% max", stp2Txt, color.white)
-    f_row(hud, 11, "Stop PDL break", pdlTxt, pdlCol)
-    f_row(hud, 12, "Stop PDH/PWH break", brkTxt, brkCol)
+    f_row(hud, 5, "Oscillator", oscTxt, oscCol)
+    f_row(hud, 6, "Weekly trend", wkTrend, wkCol)
+    f_row(hud, 7, "Trend", trTxt, trCol)
+    f_row(hud, 8, "Plan", planTxt, planCol)
+    f_row(hud, 9, "Stop 1%", stp1Txt, color.white)
+    f_row(hud, 10, "Stop 1.5%", stp15Txt, color.white)
+    f_row(hud, 11, "Stop 2% max", stp2Txt, color.white)
+    f_row(hud, 12, "Stop PDL break", pdlTxt, pdlCol)
+    f_row(hud, 13, "Stop PDH/PWH break", brkTxt, brkCol)
     // © bolofbaba
 
