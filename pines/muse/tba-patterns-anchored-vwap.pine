@@ -1,5 +1,9 @@
 //@version=5
-// TBA Patterns + SMA — v2027.01.01.10
+// TBA Patterns + SMA — v2027.01.01.11
+// v2027.01.01.11 — compile fix: the oscillator settings group was
+// named g12, which the script already uses for the TBA breakout
+// webhook group ("'g12' is already defined" on Victor's paste).
+// Renamed to g14. Nothing else changed.
 // v2027.01.01.10 — Oscillator row in the HUD (Victor, 2027-01-01):
 // Dan's short-term oscillator, ported unchanged from his standalone
 // Short-Term Oscillator v2026.12.01.1 — IWM close vs its 9-day SMA
@@ -107,7 +111,7 @@
 // v2026.10.28.1 — added the SMA support webhook family (8/21/50 daily SMA
 // support, rules swing_sma<N>_support) next to the TBA breakout hook, for
 // Victor's Pine-vs-scanner evaluation. No dedup in the Pine by design.
-indicator("TBA-2027 v2027.01.01.10", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
+indicator("TBA-2027 v2027.01.01.11", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
 
 g1 = "Swings"
 pivLen  = input.int(5, "Swing pivot length", minval=2, group=g1)
@@ -150,12 +154,12 @@ g11 = "Market regime tag (QQQ)"
 showMkt = input.bool(true, "Show market regime row in HUD", group=g11)
 mktSym  = input.symbol("NASDAQ:QQQ", "Regime index", group=g11)
 
-g12 = "Oscillator (Dan-style)"
-oscSrc   = input.symbol("AMEX:IWM", "Source symbol", group=g12)
-oscMaLen = input.int(9, "Deviation average (days)", minval=2, group=g12)
-oscScale = input.float(15.37, "Scale", minval=0.01, step=0.01, group=g12)
-oscOb    = input.float(35.0, "Overbought band", group=g12)
-oscOs    = input.float(-40.0, "Oversold band", group=g12)
+g14 = "Oscillator (Dan-style)"
+oscSrc   = input.symbol("AMEX:IWM", "Source symbol", group=g14)
+oscMaLen = input.int(9, "Deviation average (days)", minval=2, group=g14)
+oscScale = input.float(15.37, "Scale", minval=0.01, step=0.01, group=g14)
+oscOb    = input.float(35.0, "Overbought band", group=g14)
+oscOs    = input.float(-40.0, "Oversold band", group=g14)
 
 g10 = "RS line + dry-up (Zanger tell)"
 showRS    = input.bool(true, "RS-line tell vs SPY", group=g10)
