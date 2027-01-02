@@ -948,7 +948,7 @@ _FOURH_TYPES: frozenset[str] = frozenset({"fourh_reclaim", "fourh_reject", "four
 # dedup so the comparison is clean — same treatment as TBA. The Pine fires
 # once per support test (its test state must clear before re-firing), so
 # there is no self-spam to dedup here either.
-_TBA_TYPES: frozenset[str] = frozenset({"swing_tba_breakout", "swing_sma8_support", "swing_sma21_support", "swing_sma50_support", "swing_pdl_reclaim", "swing_pdh_breakout", "swing_pwl_reclaim", "swing_pwh_breakout", "swing_pwh_breakout_retest", "swing_pml_reclaim", "swing_pmh_breakout", "swing_pmh_breakout_retest"})
+_TBA_TYPES: frozenset[str] = frozenset({"swing_tba_breakout", "swing_sma8_support", "swing_sma21_support", "swing_sma50_support", "swing_pdl_reclaim", "swing_pdh_breakout", "swing_pwl_reclaim", "swing_pwh_breakout", "swing_pwh_breakout_retest", "swing_pml_reclaim", "swing_pmh_breakout", "swing_pmh_breakout_retest", "swing_pdh_reclaim", "swing_pwh_reclaim", "swing_pmh_reclaim", "swing_pdh_failed_break", "swing_pdl_failed_break", "swing_pwh_failed_break", "swing_pwl_failed_break", "swing_pmh_failed_break", "swing_pml_failed_break", "swing_sma21_reclaim", "swing_sma50_reclaim", "swing_sma21_failed_break", "swing_sma50_failed_break"})
 
 # Pine-target types (trader, 2027-01-01) — for these, the Pine script
 # (TBA-2027 v2027.01.01.12+) computes its own targets: T1 = first
@@ -957,7 +957,7 @@ _TBA_TYPES: frozenset[str] = frozenset({"swing_tba_breakout", "swing_sma8_suppor
 # because target_2 is empty — the desk ladder produced fantasy targets
 # (ETH entry 1617 → T1 2448) that buried the Pine's. Phase 4a still
 # fills targets when the Pine sent none.
-_PINE_TARGET_TYPES: frozenset[str] = frozenset({"swing_tba_breakout", "swing_former_tba_breakout", "swing_past_tba_breakout", "swing_inner_tba_breakout", "swing_sma21_support", "swing_sma50_support"})
+_PINE_TARGET_TYPES: frozenset[str] = frozenset({"swing_tba_breakout", "swing_former_tba_breakout", "swing_past_tba_breakout", "swing_inner_tba_breakout", "swing_sma21_support", "swing_sma50_support", "swing_sma21_reclaim", "swing_sma50_reclaim"})
 
 
 def _is_tba_type(alert_type_full: str) -> bool:
@@ -3385,6 +3385,14 @@ async def _route_alert(sig) -> tuple[bool, Optional[str]]:
     if rule_full.startswith("tv_fourh"):
         return True, None
 
+    # TBA failed-break shorts (trader, 2027-01-01: the failed break IS
+    # the short entry — price pushes beyond a level/SMA, then closes
+    # back through it). First-class on ANY symbol, like the fourh
+    # shorts: the per-user type toggle is the enable authority, not
+    # the structural index whitelist.
+    if rule_full.startswith("tv_swing_") and "failed_break" in rule_full:
+        return True, None
+
     # Structural shorts (PDL break / PDH rejection …) stay INDEX-only for now.
     if (sig.symbol or "").upper() not in INDEX_SHORT_ALLOWLIST:
         return False, None
@@ -3460,6 +3468,19 @@ _LEVEL_ALERT_TYPES_FOR_PRICE_BAND = {
     "tv_swing_pml_reclaim",
     "tv_swing_pmh_breakout",
     "tv_swing_pmh_breakout_retest",
+    "tv_swing_pdh_reclaim",
+    "tv_swing_pwh_reclaim",
+    "tv_swing_pmh_reclaim",
+    "tv_swing_pdh_failed_break",
+    "tv_swing_pdl_failed_break",
+    "tv_swing_pwh_failed_break",
+    "tv_swing_pwl_failed_break",
+    "tv_swing_pmh_failed_break",
+    "tv_swing_pml_failed_break",
+    "tv_swing_sma21_reclaim",
+    "tv_swing_sma50_reclaim",
+    "tv_swing_sma21_failed_break",
+    "tv_swing_sma50_failed_break",
 }
 
 
