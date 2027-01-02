@@ -1,5 +1,13 @@
 //@version=5
-// TBA Patterns + SMA — v2027.01.01.12
+// TBA Patterns + SMA — v2027.01.01.13
+// v2027.01.01.13 — failed-break rule (Victor, 2027-01-01): "TBAs are
+// the only breakout entries. The rest requires what I just described"
+// — ETH pushed above PWH and lost it, and that failure is the short.
+// Every non-TBA line now trades only the failure: the day/week/month
+// levels and the daily 21/50 SMAs fire a RECLAIM long (dip below the
+// line, close back above) or a FAILED-BREAK short (push above the
+// line, close back below). The plain level breakouts, the PWH/PMH
+// breakout-retests and the SMA test-and-hold support alerts are gone.
 // v2027.01.01.12 — webhook targets reworked (Victor, 2027-01-01):
 // "that's a poor target, this is a breakout trade" — T1 was the
 // NEAREST resistance (the ETH test fire printed T1 0.42% above entry,
@@ -123,7 +131,7 @@
 // v2026.10.28.1 — added the SMA support webhook family (8/21/50 daily SMA
 // support, rules swing_sma<N>_support) next to the TBA breakout hook, for
 // Victor's Pine-vs-scanner evaluation. No dedup in the Pine by design.
-indicator("TBA-2027 v2027.01.01.12", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
+indicator("TBA-2027 v2027.01.01.13", overlay=true, max_bars_back=500, max_lines_count=30, max_labels_count=50)
 
 g1 = "Swings"
 pivLen  = input.int(5, "Swing pivot length", minval=2, group=g1)
@@ -1062,58 +1070,97 @@ hookFire = showHook and La and not na(Ltba) and ta.crossover(close, Ltba)
 if hookFire
     alert(f_hookMsg(Lpat, Ltba, Lstop, hT1, hT1L, hT2, hT2L), alert.freq_once_per_bar_close)
 
-// ── SMA support webhook → swing feed (Victor, 2026-10-28) ──
-// The support family routed a second way — from this Pine instead of the
-// scanner's ma_bounce engine — so the two can be evaluated head-to-head.
-// A bar on the alert chart TF (30m, same binding as the TBA hook) that pulls
-// down to a LOCKED DAILY SMA (21 / 50) and CLOSES above it fires
-// swing_sma<N>_support. The daily SMAs are the completed daily values
-// ([1] + lookahead_on), so the line is fixed all session. One fire per test:
-// the test state must clear (a bar that does not touch the zone) before the
-// same line can fire again — that is the event definition, not dedup; the
-// desk side treats these types as never-deduped as well (2026-10-28).
-g13 = "SMA support webhook (swing feed)"
-showSmaHook = input.bool(true, "Send 21/50 daily SMA support to the swing webhook", group=g13)
-supTol = input.float(0.3, "Support zone % — low within this above the SMA, or a dip below that closes back above", step=0.1, group=g13) / 100
+// ── Failed-break / reclaim machinery (Victor, 2027-01-01) ──
+// Victor's rule: TBA breakouts are the ONLY breakout entries. Every
+// other line — the day/week/month levels and the daily 21/50 SMAs —
+// trades the FAILURE: price pushes beyond the line, then a judged-TF
+// close back through it is the entry. Push above + close back below =
+// SHORT (failed break); dip below + close back above = LONG (reclaim).
+// The machine arms on the excursion (the bar's high/low beyond the
+// line by the tick guard) and fires on the first close back through;
+// firing disarms, so each episode fires once and a fresh excursion
+// re-arms. Arms reset when the line's value steps (new day/week/
+// month). Line slots: 0 PDH, 1 PDL, 2 PWH, 3 PWL, 4 PMH, 5 PML,
+// 6 SMA21, 7 SMA50.
+failTick = 0.0003
+var bool[]  armUp   = array.new_bool(8, false)
+var bool[]  armDn   = array.new_bool(8, false)
+var float[] lineWas = array.new_float(8, na)
+f_failPair(int i, float lvl) =>
+    bool fLong  = false
+    bool fShort = false
+    if not na(lvl)
+        if na(array.get(lineWas, i)) or array.get(lineWas, i) != lvl
+            array.set(lineWas, i, lvl)
+            array.set(armUp, i, false)
+            array.set(armDn, i, false)
+        if high > lvl * (1 + failTick)
+            array.set(armUp, i, true)
+        if low < lvl * (1 - failTick)
+            array.set(armDn, i, true)
+        if array.get(armUp, i) and close < lvl
+            fShort := true
+            array.set(armUp, i, false)
+        if array.get(armDn, i) and close > lvl
+            fLong := true
+            array.set(armDn, i, false)
+    [fLong, fShort]
+
+// ── SMA reclaim / failed-break webhook → swing feed (Victor, 2027-01-01) ──
+// Replaces the test-and-hold support family (2026-10-28) under the
+// failed-break rule above. The 21/50 daily SMAs are the completed daily
+// values ([1] + lookahead_on), so the line is fixed all session. Dip
+// below + close back above = swing_sma<N>_reclaim (LONG, f_pickTgt
+// targets like the TBA family, stop = the trigger bar's low); push
+// above + close back below = swing_sma<N>_failed_break (SHORT, stop =
+// the trigger bar's high, targets left to the desk).
+g13 = "SMA reclaim / failed-break webhook (swing feed)"
+showSmaHook = input.bool(true, "Send 21/50 daily SMA reclaim + failed-break to the swing webhook", group=g13)
 
 dSma21 = request.security(syminfo.tickerid, "D", ta.sma(close, 21)[1], lookahead=barmerge.lookahead_on)
 dSma50 = request.security(syminfo.tickerid, "D", ta.sma(close, 50)[1], lookahead=barmerge.lookahead_on)
 
-f_supMsg(int len, float lvl) =>
-    [sT1, sT1L, sT2, sT2L] = f_pickTgt(close, low)
-    '{"symbol":"' + syminfo.ticker + '","exchange":"' + syminfo.prefix + '","interval":"' + timeframe.period + '","price":"' + str.tostring(close, format.mintick) + '","entry":"' + str.tostring(close, format.mintick) + '","stop":"' + str.tostring(low, format.mintick) + '","target_1":"' + (na(sT1) ? "" : str.tostring(sT1, format.mintick)) + '","target_1_label":"' + sT1L + '","target_2":"' + (na(sT2) ? "" : str.tostring(sT2, format.mintick)) + '","target_2_label":"' + sT2L + '","rule":"swing_sma' + str.tostring(len) + '_support","direction":"BUY","rsi":"' + (na(Lrsi) ? "" : str.tostring(Lrsi, "#.0")) + '","volume_ratio":"' + (na(vrRatio) ? "" : str.tostring(vrRatio, "#")) + '","note":"' + str.tostring(len) + ' SMA daily support - pulled to ' + str.tostring(lvl, format.mintick) + ', closed above"}'
+f_smaMsg(int len, float lvl, bool isLong) =>
+    float  sT1  = na
+    string sT1L = ""
+    float  sT2  = na
+    string sT2L = ""
+    if isLong
+        [a1, a2, a3, a4] = f_pickTgt(close, low)
+        sT1  := a1
+        sT1L := a2
+        sT2  := a3
+        sT2L := a4
+    '{"symbol":"' + syminfo.ticker + '","exchange":"' + syminfo.prefix + '","interval":"' + timeframe.period + '","price":"' + str.tostring(close, format.mintick) + '","entry":"' + str.tostring(close, format.mintick) + '","stop":"' + str.tostring(isLong ? low : high, format.mintick) + '","target_1":"' + (na(sT1) ? "" : str.tostring(sT1, format.mintick)) + '","target_1_label":"' + sT1L + '","target_2":"' + (na(sT2) ? "" : str.tostring(sT2, format.mintick)) + '","target_2_label":"' + sT2L + '","rule":"swing_sma' + str.tostring(len) + (isLong ? '_reclaim' : '_failed_break') + '","direction":"' + (isLong ? 'BUY' : 'SHORT') + '","rsi":"' + (na(Lrsi) ? "" : str.tostring(Lrsi, "#.0")) + '","volume_ratio":"' + (na(vrRatio) ? "" : str.tostring(vrRatio, "#")) + '","note":"' + (isLong ? str.tostring(len) + ' SMA reclaim - dipped under ' + str.tostring(lvl, format.mintick) + ', closed back above' : str.tostring(len) + ' SMA failed break - pushed above ' + str.tostring(lvl, format.mintick) + ', closed back below') + '"}'
 
-f_supTest(float lvl) => not na(lvl) and close > lvl and low <= lvl * (1 + supTol)
+[recSma21, failSma21] = f_failPair(6, dSma21)
+[recSma50, failSma50] = f_failPair(7, dSma50)
+if showSmaHook and barstate.isconfirmed and recSma21
+    alert(f_smaMsg(21, dSma21, true), alert.freq_once_per_bar_close)
+if showSmaHook and barstate.isconfirmed and failSma21
+    alert(f_smaMsg(21, dSma21, false), alert.freq_once_per_bar_close)
+if showSmaHook and barstate.isconfirmed and recSma50
+    alert(f_smaMsg(50, dSma50, true), alert.freq_once_per_bar_close)
+if showSmaHook and barstate.isconfirmed and failSma50
+    alert(f_smaMsg(50, dSma50, false), alert.freq_once_per_bar_close)
 
-sup21 = f_supTest(dSma21)
-sup50 = f_supTest(dSma50)
-if showSmaHook and barstate.isconfirmed and sup21 and not sup21[1]
-    alert(f_supMsg(21, dSma21), alert.freq_once_per_bar_close)
-if showSmaHook and barstate.isconfirmed and sup50 and not sup50[1]
-    alert(f_supMsg(50, dSma50), alert.freq_once_per_bar_close)
-
-// ── Level webhook — PDL/PDH · PWL/PWH · PML/PMH (Victor, 2026-10-29) ──
-// Mirror of the scanner's six level types, on the locked prior-period levels
-// (completed day / week / month values, [1] + lookahead_on — fixed all
-// period). LOWS are RECLAIMS: the day opened above the level, price dipped
-// under it inside the lookback, and two consecutive bars now close back
-// above it within 2% (the scanner's hold + staleness shape). PDH is a
-// BREAKOUT: the first close back above the level, only when the day did NOT
-// gap open above it. PWH/PMH are BREAKOUT-RETESTS: price has been closing
-// above the level for at least 2 bars and a bar now tests it from above
-// (low inside the tolerance band) and closes above it. Every event is
-// edge-triggered (condition set completes once per episode). Same
-// never-dedup treatment as the rest of this Pine's webhook family.
+// ── Level webhook — PDL/PDH · PWL/PWH · PML/PMH (Victor, 2027-01-01) ──
+// Reworked under the failed-break rule (see the machinery above): the
+// plain breakouts and breakout-retests are gone. On the locked
+// prior-period levels (completed day / week / month values, [1] +
+// lookahead_on — fixed all period), each level fires the failure pair:
+// dip below + close back above = swing_<lvl>_reclaim (LONG, stop just
+// under the level); push above + close back below =
+// swing_<lvl>_failed_break (SHORT, stop just over the level). One fire
+// per episode via f_failPair.
 g15 = "Level webhook (PDL/PDH · PWL/PWH · PML/PMH)"
-showLvlHook = input.bool(true, "Send level signals to the swing webhook", group=g15)
-lvlTol      = input.float(0.3, "Retest tolerance % (low within this above the level)", minval=0.05, step=0.05, group=g15) / 100
-lvlLook     = input.int(8, "Reclaim dip lookback (bars)", minval=2, maxval=40, group=g15)
+showLvlHook = input.bool(true, "Send level reclaim + failed-break signals to the swing webhook", group=g15)
 
 // (The lvlPdh/lvlPdl/lvlPwh/lvlPwl/lvlPmh/lvlPml/dayOpen fetches live
 // above the TBA breakout webhook section — the target picker there
 // reads PWH/PMH as target candidates.)
 
-f_lvlMsg(string rule, float stopPx, string note) =>
+f_lvlMsg(string rule, float stopPx, string note, string dir) =>
     // Targets only for the ported TBA breakouts (Former / Past /
     // Inner) — same f_pickTgt rule as the main breakout. The level
     // family and the bounce / retest events keep empty targets.
@@ -1128,39 +1175,38 @@ f_lvlMsg(string rule, float stopPx, string note) =>
         lT1L := a2
         lT2  := a3
         lT2L := a4
-    '{"symbol":"' + syminfo.ticker + '","exchange":"' + syminfo.prefix + '","interval":"' + timeframe.period + '","price":"' + str.tostring(close, format.mintick) + '","entry":"' + str.tostring(close, format.mintick) + '","stop":"' + str.tostring(stopPx, format.mintick) + '","target_1":"' + (na(lT1) ? "" : str.tostring(lT1, format.mintick)) + '","target_1_label":"' + lT1L + '","target_2":"' + (na(lT2) ? "" : str.tostring(lT2, format.mintick)) + '","target_2_label":"' + lT2L + '","rule":"' + rule + '","direction":"BUY","rsi":"' + (na(Lrsi) ? "" : str.tostring(Lrsi, "#.0")) + '","volume_ratio":"' + (na(vrRatio) ? "" : str.tostring(vrRatio, "#")) + '","note":"' + note + '"}'
+    '{"symbol":"' + syminfo.ticker + '","exchange":"' + syminfo.prefix + '","interval":"' + timeframe.period + '","price":"' + str.tostring(close, format.mintick) + '","entry":"' + str.tostring(close, format.mintick) + '","stop":"' + str.tostring(stopPx, format.mintick) + '","target_1":"' + (na(lT1) ? "" : str.tostring(lT1, format.mintick)) + '","target_1_label":"' + lT1L + '","target_2":"' + (na(lT2) ? "" : str.tostring(lT2, format.mintick)) + '","target_2_label":"' + lT2L + '","rule":"' + rule + '","direction":"' + dir + '","rsi":"' + (na(Lrsi) ? "" : str.tostring(Lrsi, "#.0")) + '","volume_ratio":"' + (na(vrRatio) ? "" : str.tostring(vrRatio, "#")) + '","note":"' + note + '"}'
 
-// low reclaim: opened above + dipped under inside the lookback + 2 closes back above + within 2%
-f_rec(float lvl) =>
-    not na(lvl) and dayOpen > lvl and ta.lowest(low, lvlLook) < lvl * (1 - 0.0003) and close > lvl and close[1] > lvl and close <= lvl * 1.02
-// high breakout-retest: established above (no close at/below for 2+ bars) + test from above + close above
-f_ret(float lvl) =>
-    not na(lvl) and ta.barssince(close <= lvl) >= 2 and low <= lvl * (1 + lvlTol) and low >= lvl * (1 - lvlTol) and close > lvl
-
-recPdl = f_rec(lvlPdl)
-recPwl = f_rec(lvlPwl)
-recPml = f_rec(lvlPml)
-retPwh = f_ret(lvlPwh)
-retPmh = f_ret(lvlPmh)
-brkPdh = not na(lvlPdh) and dayOpen <= lvlPdh and close > lvlPdh and close[1] <= lvlPdh
-brkPwh = not na(lvlPwh) and close > lvlPwh and close[1] <= lvlPwh
-brkPmh = not na(lvlPmh) and close > lvlPmh and close[1] <= lvlPmh
-if showLvlHook and barstate.isconfirmed and recPdl and not recPdl[1]
-    alert(f_lvlMsg("swing_pdl_reclaim", lvlPdl * 0.995, "PDL reclaim - dipped under " + str.tostring(lvlPdl, format.mintick) + ", closed back above"), alert.freq_once_per_bar_close)
-if showLvlHook and barstate.isconfirmed and brkPdh
-    alert(f_lvlMsg("swing_pdh_breakout", low, "PDH breakout - closed above " + str.tostring(lvlPdh, format.mintick)), alert.freq_once_per_bar_close)
-if showLvlHook and barstate.isconfirmed and recPwl and not recPwl[1]
-    alert(f_lvlMsg("swing_pwl_reclaim", lvlPwl * 0.995, "PWL reclaim - dipped under " + str.tostring(lvlPwl, format.mintick) + ", closed back above"), alert.freq_once_per_bar_close)
-if showLvlHook and barstate.isconfirmed and brkPwh
-    alert(f_lvlMsg("swing_pwh_breakout", low, "PWH breakout - closed above " + str.tostring(lvlPwh, format.mintick)), alert.freq_once_per_bar_close)
-if showLvlHook and barstate.isconfirmed and retPwh and not retPwh[1]
-    alert(f_lvlMsg("swing_pwh_breakout_retest", low, "PWH breakout retest - tested " + str.tostring(lvlPwh, format.mintick) + " from above, closed above"), alert.freq_once_per_bar_close)
-if showLvlHook and barstate.isconfirmed and recPml and not recPml[1]
-    alert(f_lvlMsg("swing_pml_reclaim", lvlPml * 0.995, "PML reclaim - dipped under " + str.tostring(lvlPml, format.mintick) + ", closed back above"), alert.freq_once_per_bar_close)
-if showLvlHook and barstate.isconfirmed and brkPmh
-    alert(f_lvlMsg("swing_pmh_breakout", low, "PMH breakout - closed above " + str.tostring(lvlPmh, format.mintick)), alert.freq_once_per_bar_close)
-if showLvlHook and barstate.isconfirmed and retPmh and not retPmh[1]
-    alert(f_lvlMsg("swing_pmh_breakout_retest", low, "PMH breakout retest - tested " + str.tostring(lvlPmh, format.mintick) + " from above, closed above"), alert.freq_once_per_bar_close)
+[recPdh, failPdh] = f_failPair(0, lvlPdh)
+[recPdl, failPdl] = f_failPair(1, lvlPdl)
+[recPwh, failPwh] = f_failPair(2, lvlPwh)
+[recPwl, failPwl] = f_failPair(3, lvlPwl)
+[recPmh, failPmh] = f_failPair(4, lvlPmh)
+[recPml, failPml] = f_failPair(5, lvlPml)
+if showLvlHook and barstate.isconfirmed and recPdh
+    alert(f_lvlMsg("swing_pdh_reclaim", lvlPdh * 0.995, "PDH reclaim - dipped under " + str.tostring(lvlPdh, format.mintick) + ", closed back above", "BUY"), alert.freq_once_per_bar_close)
+if showLvlHook and barstate.isconfirmed and failPdh
+    alert(f_lvlMsg("swing_pdh_failed_break", lvlPdh * 1.005, "PDH failed break - pushed above " + str.tostring(lvlPdh, format.mintick) + ", closed back below", "SHORT"), alert.freq_once_per_bar_close)
+if showLvlHook and barstate.isconfirmed and recPdl
+    alert(f_lvlMsg("swing_pdl_reclaim", lvlPdl * 0.995, "PDL reclaim - dipped under " + str.tostring(lvlPdl, format.mintick) + ", closed back above", "BUY"), alert.freq_once_per_bar_close)
+if showLvlHook and barstate.isconfirmed and failPdl
+    alert(f_lvlMsg("swing_pdl_failed_break", lvlPdl * 1.005, "PDL failed break - pushed above " + str.tostring(lvlPdl, format.mintick) + ", closed back below", "SHORT"), alert.freq_once_per_bar_close)
+if showLvlHook and barstate.isconfirmed and recPwh
+    alert(f_lvlMsg("swing_pwh_reclaim", lvlPwh * 0.995, "PWH reclaim - dipped under " + str.tostring(lvlPwh, format.mintick) + ", closed back above", "BUY"), alert.freq_once_per_bar_close)
+if showLvlHook and barstate.isconfirmed and failPwh
+    alert(f_lvlMsg("swing_pwh_failed_break", lvlPwh * 1.005, "PWH failed break - pushed above " + str.tostring(lvlPwh, format.mintick) + ", closed back below", "SHORT"), alert.freq_once_per_bar_close)
+if showLvlHook and barstate.isconfirmed and recPwl
+    alert(f_lvlMsg("swing_pwl_reclaim", lvlPwl * 0.995, "PWL reclaim - dipped under " + str.tostring(lvlPwl, format.mintick) + ", closed back above", "BUY"), alert.freq_once_per_bar_close)
+if showLvlHook and barstate.isconfirmed and failPwl
+    alert(f_lvlMsg("swing_pwl_failed_break", lvlPwl * 1.005, "PWL failed break - pushed above " + str.tostring(lvlPwl, format.mintick) + ", closed back below", "SHORT"), alert.freq_once_per_bar_close)
+if showLvlHook and barstate.isconfirmed and recPmh
+    alert(f_lvlMsg("swing_pmh_reclaim", lvlPmh * 0.995, "PMH reclaim - dipped under " + str.tostring(lvlPmh, format.mintick) + ", closed back above", "BUY"), alert.freq_once_per_bar_close)
+if showLvlHook and barstate.isconfirmed and failPmh
+    alert(f_lvlMsg("swing_pmh_failed_break", lvlPmh * 1.005, "PMH failed break - pushed above " + str.tostring(lvlPmh, format.mintick) + ", closed back below", "SHORT"), alert.freq_once_per_bar_close)
+if showLvlHook and barstate.isconfirmed and recPml
+    alert(f_lvlMsg("swing_pml_reclaim", lvlPml * 0.995, "PML reclaim - dipped under " + str.tostring(lvlPml, format.mintick) + ", closed back above", "BUY"), alert.freq_once_per_bar_close)
+if showLvlHook and barstate.isconfirmed and failPml
+    alert(f_lvlMsg("swing_pml_failed_break", lvlPml * 1.005, "PML failed break - pushed above " + str.tostring(lvlPml, format.mintick) + ", closed back below", "SHORT"), alert.freq_once_per_bar_close)
 
 // ── Former / Past TBA + support / recent-low webhook (Victor, 2026-12-31) ──
 // Port of the paused TBA watch lane's remaining events (tba_watch.py step_day),
@@ -1203,19 +1249,19 @@ supTestP = not na(LsupL) and low <= LsupL * 1.003 and close > LsupL
 recTestP = not na(LrecL) and low <= LrecL * 1.003 and close > LrecL
 
 if showPortHook and barstate.isconfirmed and (fmrBrk or fmrGap) and not pFmrFired
-    alert(f_lvlMsg("swing_former_tba_breakout", low, (fmrGap ? "Former TBA break (gap) - opened above " : "Former TBA break - closed above ") + str.tostring(LfTba, format.mintick)), alert.freq_once_per_bar_close)
+    alert(f_lvlMsg("swing_former_tba_breakout", low, (fmrGap ? "Former TBA break (gap) - opened above " : "Former TBA break - closed above ") + str.tostring(LfTba, format.mintick), "BUY"), alert.freq_once_per_bar_close)
     pFmrFired := true
 if showPortHook and barstate.isconfirmed and (pstBrk or pstGap) and not pPstFired
-    alert(f_lvlMsg("swing_past_tba_breakout", low, (pstGap ? "Past TBA break (gap) - opened above " : "Past TBA break - closed above ") + str.tostring(LpTba, format.mintick)), alert.freq_once_per_bar_close)
+    alert(f_lvlMsg("swing_past_tba_breakout", low, (pstGap ? "Past TBA break (gap) - opened above " : "Past TBA break - closed above ") + str.tostring(LpTba, format.mintick), "BUY"), alert.freq_once_per_bar_close)
     pPstFired := true
 if showPortHook and barstate.isconfirmed and inBrkP and not pInFired
-    alert(f_lvlMsg("swing_inner_tba_breakout", low, "Inner TBA break - closed above " + str.tostring(LinC, format.mintick)), alert.freq_once_per_bar_close)
+    alert(f_lvlMsg("swing_inner_tba_breakout", low, "Inner TBA break - closed above " + str.tostring(LinC, format.mintick), "BUY"), alert.freq_once_per_bar_close)
     pInFired := true
 if showPortHook and barstate.isconfirmed and supTestP and not supTestP[1] and not pSupFired
-    alert(f_lvlMsg("swing_support_bounce", low, "Support bounce - tested " + str.tostring(LsupL, format.mintick) + " (" + LsupT + "), closed above"), alert.freq_once_per_bar_close)
+    alert(f_lvlMsg("swing_support_bounce", low, "Support bounce - tested " + str.tostring(LsupL, format.mintick) + " (" + LsupT + "), closed above", "BUY"), alert.freq_once_per_bar_close)
     pSupFired := true
 if showPortHook and barstate.isconfirmed and recTestP and not recTestP[1] and not pRecFired
-    alert(f_lvlMsg("swing_recent_low_retest", low, "Recent low retest - tested " + str.tostring(LrecL, format.mintick) + ", closed above"), alert.freq_once_per_bar_close)
+    alert(f_lvlMsg("swing_recent_low_retest", low, "Recent low retest - tested " + str.tostring(LrecL, format.mintick) + ", closed above", "BUY"), alert.freq_once_per_bar_close)
     pRecFired := true
 
 // ── Plan state + trend reads (HUD) ──
